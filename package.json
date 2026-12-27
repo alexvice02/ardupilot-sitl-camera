@@ -1,0 +1,21 @@
+{
+  "name": "sitl-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "3D FPV view of an ArduPilot SITL flight, served as MJPEG for the Mission Planner HUD",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "demo": "node src/index.js --demo",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "node-mavlink": "^2.3.0",
+    "playwright-core": "^1.66.1",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  }
+}

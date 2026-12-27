@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SITL Viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b1320; overflow: hidden; }
+    canvas { display: block; }
+    /* Debug overlay: only in a normal browser. It is DOM, so it never ends up in the MJPEG frames. */
+    #info {
+      position: fixed; left: 8px; top: 8px; padding: 6px 10px; border-radius: 6px;
+      font: 12px/1.4 ui-monospace, Consolas, monospace; color: #e0e6ef; background: rgb(0 0 0 / 0.55);
+      white-space: pre; pointer-events: none;
+    }
+    body.headless #info { display: none; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+        "three": "/vendor/three/three.module.js",
+        "three/addons/": "/vendor/three/addons/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="info">connecting…</div>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
