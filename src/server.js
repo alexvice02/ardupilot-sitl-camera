@@ -57,7 +57,7 @@ async function sendFile(res, file) {
  * @param {object} [o.source]    telemetry source (EventEmitter 'msg'), e.g. DemoSource
  * @param {(msg:string)=>void} [o.log]
  */
-export function createServer({ hub, config, source, tiles = null, osm = null, imagery = null, ground = null, log = () => {} }) {
+export function createServer({ hub, config, source, tiles = null, osm = null, imagery = null, vehicles = null, ground = null, log = () => {} }) {
   const state = {
     source: source ? (config.demo ? 'demo' : 'sitl') : 'none',
     lastMsgAt: 0,
@@ -102,6 +102,7 @@ export function createServer({ hub, config, source, tiles = null, osm = null, im
         apTerrain: ground?.stats ?? null,
         osm: osm?.stats ?? null,
         imagery: imagery?.status() ?? null,
+        vehicles: vehicles?.stats ?? null,
         render: state.render,   // page timings: GPU render and JPEG encode per frame, ms
         viewers: hub.viewerCount,
         skippedFrames: hub.skipped,
@@ -117,6 +118,7 @@ export function createServer({ hub, config, source, tiles = null, osm = null, im
     if (p === '/favicon.ico') return res.writeHead(204).end();
     if (p.startsWith('/tiles/dem/')) return tiles ? tiles.handle(req, res, p) : res.writeHead(404).end();
     if (p.startsWith('/tiles/img/')) return imagery ? imagery.handle(req, res, p) : res.writeHead(404).end();
+    if (p.startsWith('/api/vehicles/')) return vehicles ? vehicles.handle(req, res, p) : res.writeHead(404).end();
     if (p.startsWith('/api/ground/')) return ground ? ground.handle(req, res, p) : res.writeHead(404).end();
     if (p === '/api/osm') return osm ? osm.handle(req, res, url) : res.writeHead(404).end();
 

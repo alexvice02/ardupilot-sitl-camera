@@ -11,6 +11,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { generateLayout } from './layout.js';
 import { makeBuildingsLayer } from './buildings-layer.js';
 import { nedToThree } from './frames.js';
+import { makeVehicles } from './vehicles-layer.js';
 
 export const GROUND_SIZE = 5000;       // 5 x 5 km, re-centred under the drone as it flies
 const GROUND_RECENTRE = 400;           // move the ground when the drone is this far from its centre
@@ -648,6 +649,8 @@ export function createWorld({ imagery = null } = {}) {
     addOsmPiece(key, data, centre) { addPiece(key, [makeTrees(data.trees), makeOsmBuildings(data.buildings)], centre); },
     /** Trees recognised in one photo tile (output of placePhotoTrees). */
     addPhotoTrees(key, trees, centre) { addPiece(key, [makeTrees(trees)], centre, false); },
+    /** Vehicles recognised in one photo tile (output of placeVehicles). */
+    addVehicles(key, vehicles, centre) { addPiece(key, [makeVehicles(vehicles)], centre, false); },
     /** Made-up chunk (output of generateChunk). */
     addGeneratedPiece(key, data, centre) { addPiece(key, [makeTrees(data.trees), makeBuildings(data.buildings)], centre); },
     removePiece,

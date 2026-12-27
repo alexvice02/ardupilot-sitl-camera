@@ -11,6 +11,7 @@ import { fetchDemTile, DemSampler, groundModel } from './terrain.js';
 import { makeImageryLayer } from './imagery-layer.js';
 import { Obstacles, metresPerPixel, photoTreePieces, placePhotoTrees, tileToGeo } from './photo-trees.js';
 import { CANOPY_ZOOM } from './canopy.js';
+import { placeVehicles } from './vehicles.js';
 import { osmToScene } from './osm.js';
 import { generateChunk } from './layout.js';
 import { Streamer, DemStream, osmPieces, genPieces, cellBoundsXZ } from './stream.js';
@@ -123,7 +124,7 @@ const genStream = new Streamer({
   onRemove: (key) => world.removePiece(key),
   concurrency: 1,
 });
-let osmStream = null, treeStream = null;
+let osmStream = null, treeStream = null, vehicleStream = null;
 
 /** Trees of a photo tile, found by the background thread. */
 const findTreesInTile = (() => {
@@ -146,6 +147,7 @@ function startOsm() {
   geo.osmKey = key;
   osmStream?.clear();
   treeStream?.clear();
+  vehicleStream?.clear();
   const obstacles = new Obstacles();
   const origin = geo.origin;
   const [hx, , hz] = nedToThree(geo.home.ned[0], geo.home.ned[1], 0);
@@ -169,8 +171,24 @@ function startOsm() {
     },
     onRemove: (k) => { world.removePiece(k); obstacles.remove(k); geo.osmCells--; },
   });
+  const cells = osmStream;
+  if (cfg.vehicles) {
+    const vp = photoTreePieces(origin, (k) => cells.state.get(k)?.status === 'loaded', 800, 'vehicles');
+    geo.vehicles = new Map();
+    vehicleStream = new Streamer({
+      ...vp,
+      load: async (t) => {
+        const res = await fetch(`/api/vehicles/${t.x}/${t.y}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return placeVehicles(t, await res.json(), origin, [hx, hz], obstacles);
+      },
+      onAdd: (t, list) => { geo.vehicles.set(t.key, list); if (list.length) world.addVehicles(t.key, list, vp.centre(t)); },
+      onRemove: (k) => { geo.vehicles.delete(k); world.removePiece(k); },
+      unloadRadius: 1300,
+    });
+  }
   if (!findTreesInTile) return;
-  const cells = osmStream, tp = photoTreePieces(origin, (k) => cells.state.get(k)?.status === 'loaded');
+  const tp = photoTreePieces(origin, (k) => cells.state.get(k)?.status === 'loaded');
   geo.photoTrees = new Map();
   treeStream = new Streamer({
     ...tp,
@@ -226,6 +244,7 @@ setInterval(async () => {
     genStream.update(pos.x, pos.z);
     osmStream?.update(pos.x, pos.z);
     treeStream?.update(pos.x, pos.z);
+    vehicleStream?.update(pos.x, pos.z);
     if (geo.ground && geo.origin) {
       const [lat, lon] = nedToGeo(geo.origin, -pos.z, pos.x);
       if (await heights.stream.ensure(lat, lon, 3000)) {
@@ -343,6 +362,7 @@ window.__debugState = () => ({
   pieces: world.pieceCount(),
   imagery: imagery?.stream.counts() ?? null,
   photoTrees: geo.photoTrees ? { tiles: geo.photoTrees.size, trees: [...geo.photoTrees.values()].reduce((a, b) => a + b, 0) } : null,
+  vehicles: geo.vehicles ? { tiles: geo.vehicles.size, vehicles: [...geo.vehicles.values()].reduce((a, b) => a + b.length, 0) } : null,
   meshY: (() => { // where the drawn ground really is under the camera
     const g = world.scene.getObjectByName('ground');
     const rc = new THREE.Raycaster(new THREE.Vector3(camera.position.x, 5000, camera.position.z), new THREE.Vector3(0, -1, 0));
