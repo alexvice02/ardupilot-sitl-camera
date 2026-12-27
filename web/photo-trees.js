@@ -46,6 +46,13 @@ export class Obstacles {
 
   remove(key) { this.cells.delete(key); }
 
+  /** Is this point on a building? */
+  onBuilding(x, z) {
+    const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    for (const grid of this.cells.values()) for (const { ring } of grid.get(k) ?? []) if (ring && pointInRing(x, z, ring)) return true;
+    return false;
+  }
+
   /**
    * What stands around a crown of this radius: 'blocked' (a building within 1 m or a mapped tree in the
    * way), 'garden' (a private house nearby) or 'free'.
@@ -87,7 +94,7 @@ export function placePhotoTrees(tile, found, origin, home, obstacles) {
 }
 
 /** For Streamer: photo tiles around the drone, once every map cell they touch is loaded. */
-export function photoTreePieces(origin, cellLoaded, radius = RADIUS) {
+export function photoTreePieces(origin, cellLoaded, radius = RADIUS, prefix = 'photo') {
   const centre = (t) => { const [n, e] = geoToNed(origin, ...tileToGeo(t.x + 0.5, t.y + 0.5)); return [e, -n]; };
   return {
     centre,
@@ -96,7 +103,7 @@ export function photoTreePieces(origin, cellLoaded, radius = RADIUS) {
       const [cx, cy] = tilePos(lat, lon, CANOPY_ZOOM).map(Math.floor), out = [];
       for (let ty = cy - r; ty <= cy + r; ty++) {
         for (let tx = cx - r; tx <= cx + r; tx++) {
-          const t = { x: tx, y: ty, key: `photo:${tx}:${ty}` }, c = centre(t);
+          const t = { x: tx, y: ty, key: `${prefix}:${tx}:${ty}` }, c = centre(t);
           if (Math.hypot(c[0] - x, c[1] - z) > radius) continue;
           if (osmCellsAround(...tileToGeo(tx + 0.5, ty + 0.5), size / 2).every((cell) => cellLoaded(cell.key))) out.push(t);
         }

@@ -1,0 +1,5 @@
+// ACT open imagery (CC BY) as big pictures. Usage: node photos.mjs 20 12 name,lat,lon ...
+import {ImageryTiles,actProvider} from '../src/imagery.js';import {tilePos} from '../web/imagery.js';import {writeFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';import {mkdirSync,existsSync} from 'node:fs';
+const t=new ImageryTiles({providers:[actProvider()],cacheDir:'act/cache',log:console.log});const z=+process.argv[2],k=+process.argv[3];mkdirSync('act/t',{recursive:true});
+await Promise.all(process.argv.slice(4).map(async a=>{const [n,la,lo]=a.split(',');const out=`act/${n}_z${z}.png`;if(existsSync(out))return;const [cx,cy]=tilePos(+la,+lo,z).map(v=>Math.floor(v)-(k>>1));const f=[];for(let j=0;j<k;j++)for(let i=0;i<k;i++)f.push([`act/t/${n}_${z}_${j}_${i}.jpg`,{z,x:cx+i,y:cy+j}]);
+for(let q=0;q<f.length;q+=6)await Promise.all(f.slice(q,q+6).map(async([p,T])=>{const b=await t.get(T).catch(()=>null);if(b)writeFileSync(p,b);else execFileSync('convert',['-size','256x256','xc:gray',p])}));execFileSync('montage',[...f.map(x=>x[0]),'-tile',`${k}x${k}`,'-geometry','256x256+0+0',out])}));

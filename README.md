@@ -29,7 +29,7 @@ Mission Planner: Flight Data → правий клік на HUD → **Video → 
 
 Аргументи (`npm run demo -- --camera chase`): `--camera fpv|chase`, `--fov` (горизонтальний, у градусах),
 `--tilt`, `--size 640x360`, `--fps`, `--quality`, `--port`, `--sitl host:port`, `--terrain on|off`,
-`--world osm|generated`, `--imagery auto|mapbox|act|off`, `--no-browser`, `--browser <path>`.
+`--world osm|generated`, `--imagery auto|mapbox|act|off`, `--vehicles on|off`, `--no-browser`, `--browser <path>`.
 
 ### Написи в кадрі
 - **«Немає зв'язку з SITL»**: TCP до 5762/5763 не піднявся або автопілот мовчить понад 3 с. Програма пробує перепідключитися кожні 1,5 с.
@@ -79,6 +79,12 @@ SITL рахує землю за базою висот (параметр `SIM_TER
 застарілий кеш. Mapbox дає безкоштовно 750 тис. плиток на місяць, тож програма рахує свої запити
 (`cache/imagery/mapbox-usage.json`) і зупиняється на 700 тис. Якщо видалити `cache/`, лічильник почнеться з нуля.
 Стан видно в `/api/status` → `imagery`.
+
+**Машини.** Маленька локальна модель (`models/vehicles.onnx`, працює на процесорі, в інтернет нічого не надсилає) шукає
+машини на знімках у радіусі 800 м, і вони стають 3D-машинами на тому ж місці, з тим самим напрямком і приблизно тим самим кольором.
+Нове місце аналізується у фоні один раз (0,3–0,9 с на ділянку ~200–250 м), далі береться з `cache/vehicles/`; перерахунок — лише
+якщо змінився знімок. Те, що потрапляє на контур будівлі, не ставиться. Де в машини перед, зі знімка не видно, тож це
+випадково. Вимкнути: `--vehicles off`. Як модель навчено: [ml/README.md](ml/README.md).
 
 Знімки ACT © Australian Capital Territory and Aerometrex, CC BY.
 
@@ -141,6 +147,8 @@ Mission Planner ◄── /camera.mjpg ── mjpeg.js ◄───────�
   без heartbeat. Це перевіряють і код, і тести.
 - `web/frames.js` містить перетворення NED → Three.js (схід = +X, північ = −Z, угору = +Y) і `TelemetryBuffer`.
   Буфер показує стан на ~100 мс у минулому: позицію через lerp, поворот через slerp.
+- `src/vehicles.js` шукає машини на знімках (в окремому потоці, `src/vehicles-worker.js`) і тримає кеш; `web/vehicles.js`
+  вирішує, які ставити, `web/vehicles-layer.js` малює.
 - `src/imagery.js` віддає знімки з кешу або з джерела. `web/imagery.js` вирішує, які плитки потрібні: чотири вікна різної
   деталізації їдуть за дроном. `web/imagery-layer.js` оновлює текстури по одній плитці й дає шейдер для землі.
 - `src/ap-terrain.js` і `web/ap-grid.js` відтворюють сітку висот ArduPilot.

@@ -1,0 +1,5 @@
+act/
+weights/
+tiles/
+__pycache__/
+*.pt
