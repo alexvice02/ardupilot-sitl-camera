@@ -1,4 +1,4 @@
-# SITL Viewer: a picture of the flight for Mission Planner
+# ArduPilot SITL Camera: a picture of the flight for Mission Planner
 
 Specification for Claude Code. Put this file in an empty project folder as `SPEC.md`.
 

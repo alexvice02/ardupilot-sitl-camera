@@ -149,7 +149,7 @@ export class ImageryTiles {
     const what = `${src.name} photo ${t.z}/${t.x}/${t.y}`;
     let res, buf;
     try {
-      res = await fetch(src.url(t), { headers: { 'User-Agent': 'sitl-viewer (local SITL visualisation)' }, signal: AbortSignal.timeout(15_000) });
+      res = await fetch(src.url(t), { headers: { 'User-Agent': 'ardupilot-sitl-camera (local SITL visualisation)' }, signal: AbortSignal.timeout(15_000) });
       buf = Buffer.from(await res.arrayBuffer());
     } catch (e) {
       throw new Error(`${what}: ${e.cause?.code ?? e.name}`); // not e.message: it could quote the URL with the token

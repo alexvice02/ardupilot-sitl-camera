@@ -44,7 +44,7 @@ test('ground blocks: download once, right heights, no jumps between blocks, 404 
   assert.equal((await unzipFirst(zip)).length, 101 * 101 * 2);
   const srv = http.createServer((req, res) => { hits.push(req.url); if (req.url.includes('N49E028')) res.end(zip); else res.writeHead(404).end(); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  const cacheDir = await mkdtemp(path.join(tmpdir(), 'sitl-viewer-ap-'));
+  const cacheDir = await mkdtemp(path.join(tmpdir(), 'ardupilot-sitl-camera-ap-'));
   after(async () => { srv.closeAllConnections(); srv.close(); await rm(cacheDir, { recursive: true, force: true }); });
   const make = () => new ApTerrain({ cacheDir, upstream: `http://127.0.0.1:${srv.address().port}` });
   const ap = make(), home = [49.5, 28.5];

@@ -64,7 +64,7 @@ export class DemTiles {
     const url = `${this.upstream}/${t.z}/${t.x}/${t.y}.png`;
     let res;
     try {
-      res = await fetch(url, { headers: { 'User-Agent': 'sitl-viewer (local SITL visualisation)' }, signal: AbortSignal.timeout(15_000) });
+      res = await fetch(url, { headers: { 'User-Agent': 'ardupilot-sitl-camera (local SITL visualisation)' }, signal: AbortSignal.timeout(15_000) });
     } catch (e) {
       this.stats.failures++;
       throw new Error(`elevation tile ${t.z}/${t.x}/${t.y}: ${e.message}`);

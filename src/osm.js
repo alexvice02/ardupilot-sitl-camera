@@ -300,7 +300,7 @@ export class OsmData {
       try {
         const res = await fetch(url, {
           method: 'POST', body,
-          headers: { 'User-Agent': 'sitl-viewer (local SITL visualisation)' },
+          headers: { 'User-Agent': 'ardupilot-sitl-camera (local SITL visualisation)' },
           signal: AbortSignal.timeout(120_000),
         });
         if (res.status === 429 || res.status === 503) {

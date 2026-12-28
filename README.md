@@ -1,9 +1,9 @@
-# SITL Viewer
+# ArduPilot SITL Camera
 
 A 3D FPV camera view for [ArduPilot SITL](https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html), shown
 as live video in the Mission Planner HUD.
 
-SITL simulates the flight but gives you no picture. SITL Viewer reads the telemetry, draws what the drone's camera would
+SITL simulates the flight but gives you no picture. ArduPilot SITL Camera reads the telemetry, draws what the drone's camera would
 see, and serves it as an MJPEG stream that Mission Planner can open. It only draws: it computes no physics and never
 controls the vehicle.
 
@@ -24,9 +24,11 @@ Developed and tested on Windows, on the same machine as Mission Planner and SITL
 
 ## Quick start
 
-Clone or download this repository, then in its folder:
+Clone the repository and start the demo:
 
 ```sh
+git clone https://github.com/alexvice02/ardupilot-sitl-camera.git
+cd ardupilot-sitl-camera
 npm install
 npm run demo          # no SITL needed: a drone flies in circles
 ```

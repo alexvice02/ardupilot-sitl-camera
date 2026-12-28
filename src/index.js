@@ -13,7 +13,7 @@ import { OsmData } from './osm.js';
 import { Vehicles } from './vehicles.js';
 import { ImageryTiles, chooseProviders, readMapboxToken } from './imagery.js';
 
-const HELP = `SITL Viewer: FPV picture of an ArduPilot SITL flight as MJPEG for Mission Planner.
+const HELP = `ArduPilot SITL Camera: FPV picture of an ArduPilot SITL flight as MJPEG for Mission Planner.
 
 Usage: npm start -- [options]      (npm run demo  = fake flight without SITL)
 
