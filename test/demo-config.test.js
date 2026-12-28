@@ -24,8 +24,8 @@ test('demo: nose follows velocity, right-hand turn banks right, altitude 10..40 
 test('config defaults match the spec', () => {
   const c = parseConfig([]);
   assert.equal(c.port, 8090);
-  assert.deepEqual(c.sitl, { host: '127.0.0.1', port: 5762 });
-  assert.deepEqual(c.render, { demo: false, camera: 'fpv', fov: 90, tilt: 0, width: 960, height: 540, fps: 25, quality: 0.75, terrain: true, world: 'osm', imagery: true, vehicles: true });
+  assert.deepEqual(c.sitl, { host: '127.0.0.1', port: 5763 });
+  assert.deepEqual(c.render, { demo: false, camera: 'fpv', fov: 90, tilt: 0, width: 960, height: 540, fps: 25, quality: 0.75, terrain: true, world: 'osm', imagery: true, vehicles: true, groundDetails: true });
   assert.equal(parseConfig(['--demo']).render.world, 'generated');
   assert.equal(parseConfig(['--world', 'generated']).render.world, 'generated');
   assert.throws(() => parseConfig(['--world', 'mars']), /world/);

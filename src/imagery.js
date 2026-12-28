@@ -114,7 +114,7 @@ export class ImageryTiles {
       if (!src.covers(t)) continue;
       try {
         const buf = await this._fromSource(src, t);
-        if (buf) return buf;
+        if (buf) return Object.defineProperty(buf, 'source', { value: src.name, configurable: true });
       } catch (e) { error = e; }
     }
     if (error) throw error;
@@ -216,7 +216,7 @@ export class ImageryTiles {
     try {
       const buf = await this.get(t);
       if (!buf) return res.writeHead(404).end('no photo here');
-      res.writeHead(200, { 'Content-Type': sniffImage(buf) ?? 'application/octet-stream', 'Cache-Control': 'max-age=3600' });
+      res.writeHead(200, { 'Content-Type': sniffImage(buf) ?? 'application/octet-stream', 'Cache-Control': 'max-age=3600', 'X-Photo-Source': buf.source });
       res.end(buf);
     } catch (e) {
       // Offline, every tile fails: one line a minute is enough.
