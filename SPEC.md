@@ -1,106 +1,106 @@
-# SITL Viewer: картинка польоту для Mission Planner
+# SITL Viewer: a picture of the flight for Mission Planner
 
-Технічне завдання для Claude Code. Поклади файл у порожню папку проєкту як `SPEC.md`.
+Specification for Claude Code. Put this file in an empty project folder as `SPEC.md`.
 
-## 1. Мета
+## 1. Goal
 
-Mission Planner запускає SITL (ArduCopter). Програма читає телеметрію з SITL, малює 3D-сцену з камери дрона й віддає її як MJPEG. Користувач вставляє URL у Mission Planner і бачить політ у HUD.
+Mission Planner starts SITL (ArduCopter). The program reads telemetry from SITL, draws a 3D scene from the drone's camera and serves it as MJPEG. The user pastes the URL into Mission Planner and sees the flight in the HUD.
 
-**Готово, коли:** SITL запущено, виконано `npm start`, у HUD вставлено `http://127.0.0.1:8090/camera.mjpg`, і картинка рухається разом із дроном в Auto, Guided та Loiter.
+**Done when:** SITL is running, `npm start` has been run, `http://127.0.0.1:8090/camera.mjpg` is set in the HUD, and the picture moves with the drone in Auto, Guided and Loiter.
 
-### Чого НЕ робимо
-- Не рахуємо фізику. Політ рахує SITL, ми лише малюємо.
-- Не робимо зіткнень: дрон може пролетіти крізь будинок.
-- Не керуємо дроном: жодних arm, зміни режимів, параметрів чи запису місії.
-- Не потрібні GStreamer, H.264, RTSP.
+### What we do NOT do
+- No physics. SITL computes the flight, we only draw it.
+- No collisions: the drone may fly through a building.
+- No control of the drone: no arming, mode changes, parameters or mission writes.
+- No need for GStreamer, H.264 or RTSP.
 
-## 2. Архітектура
+## 2. Architecture
 
 ```
 Mission Planner ──TCP 5760──► SITL (ArduCopter)
-      ▲                          │ TCP 5762, MAVLink
+      ▲                          │ TCP 5763, MAVLink
       │ MJPEG                    ▼
-      │                    Node.js сервер (127.0.0.1:8090)
+      │                    Node.js server (127.0.0.1:8090)
       │                      │ WS /telemetry      ▲ WS /frames (JPEG)
       └── /camera.mjpg ◄─────┤                    │
                              ▼                    │
-                       Сторінка з Three.js у headless Chrome/Edge
+                       Three.js page in headless Chrome/Edge
 ```
 
-Сцену малює фоновий headless-браузер, бо звичайна вкладка зупиняє рендер, коли її згорнуто або перекрито вікном Mission Planner.
+A background headless browser draws the scene, because a normal tab stops rendering when it is minimised or covered by the Mission Planner window.
 
-### Стек
-- Windows, Node.js 22+, JavaScript (ESM), без збірника
+### Stack
+- Windows, Node.js 22+, JavaScript (ESM), no bundler
 - `three`, `ws`, `node-mavlink`
-- `playwright-core` із уже встановленим браузером: `channel: 'chrome'`, запасний варіант `'msedge'`
-- Тести: вбудований `node --test`
+- `playwright-core` with an already installed browser: `channel: 'chrome'`, falling back to `'msedge'`
+- Tests: the built-in `node --test`
 
-### Структура
+### Structure
 ```
-src/index.js        запуск, аргументи, коректне завершення
-src/mavlink.js      підключення до SITL, розбір повідомлень
+src/index.js        startup, arguments, clean shutdown
+src/mavlink.js      connection to SITL, message parsing
 src/server.js       HTTP + WebSocket
-src/mjpeg.js        віддача MJPEG
-src/renderer.js     запуск headless-браузера
-src/demo.js         фейкова телеметрія без SITL
+src/mjpeg.js        serving MJPEG
+src/renderer.js     starting the headless browser
+src/demo.js         fake telemetry without SITL
 web/index.html
-web/main.js         цикл рендеру, відправка кадрів
-web/scene.js        земля, об'єкти, світло
-web/frames.js       перетворення координат (чисті функції)
+web/main.js         render loop, sending frames
+web/scene.js        ground, objects, light
+web/frames.js       coordinate conversion (pure functions)
 test/
 ```
 
-## 3. Підключення до SITL
+## 3. Connecting to SITL
 
-- Mission Planner сам займає TCP **5760**. Ми підключаємось клієнтом до **5762** (другий послідовний порт SITL). Запасний: 5763.
-- SITL може бути ще не запущений або перезапуститись. Перепідключатися раз на 1–2 с, без падіння програми.
-- Після першого HEARTBEAT від автопілота (не від GCS) взяти його `sysid`/`compid` і надіслати `MAV_CMD_SET_MESSAGE_INTERVAL` (511). Після кожного перепідключення повторити.
+- Mission Planner itself takes TCP **5760**. We connect as a client to **5763** (SITL's third serial port). Fallback: 5762.
+- SITL may not be running yet, or may restart. Reconnect every 1–2 s without crashing the program.
+- After the first HEARTBEAT from the autopilot (not from a GCS), take its `sysid`/`compid` and send `MAV_CMD_SET_MESSAGE_INTERVAL` (511). Repeat after every reconnect.
 
-| Повідомлення | ID | Частота | Для чого |
+| Message | ID | Rate | Purpose |
 |---|---|---|---|
-| HEARTBEAT | 0 | типова | режим, armed |
-| ATTITUDE_QUATERNION | 31 | 50 Гц | поворот |
-| LOCAL_POSITION_NED | 32 | 50 Гц | позиція, швидкість |
-| GLOBAL_POSITION_INT | 33 | 5 Гц | координати, висота |
+| HEARTBEAT | 0 | default | mode, armed |
+| ATTITUDE_QUATERNION | 31 | 50 Hz | rotation |
+| LOCAL_POSITION_NED | 32 | 50 Hz | position, velocity |
+| GLOBAL_POSITION_INT | 33 | 5 Hz | coordinates, altitude |
 
-- Інтервал задається в **мікросекундах**: 50 Гц = 20000.
-- Єдині дозволені вихідні повідомлення: `SET_MESSAGE_INTERVAL`, а на етапі 4 ще й запит на читання місії.
-- Наш `sysid`: 245. Не 255, бо це Mission Planner, і тоді ми могли б замаскувати його failsafe. Heartbeat не надсилати.
-- LOCAL_POSITION_NED з'являється лише тоді, коли EKF має позицію. До того показувати дрон у (0,0,0) і напис «Очікування позиції».
+- The interval is in **microseconds**: 50 Hz = 20000.
+- The only outgoing messages allowed: `SET_MESSAGE_INTERVAL`, and in stage 4 also the request to read the mission.
+- Our `sysid`: 245. Not 255, because that is Mission Planner, and we could then mask its failsafe. Do not send heartbeats.
+- LOCAL_POSITION_NED appears only once the EKF has a position. Until then show the drone at (0,0,0) with the notice «Очікування позиції» ("Waiting for position").
 
-Режими Copter (`custom_mode`): 0 Stabilize, 1 Acro, 2 AltHold, 3 Auto, 4 Guided, 5 Loiter, 6 RTL, 9 Land, 16 PosHold, 17 Brake.
+Copter modes (`custom_mode`): 0 Stabilize, 1 Acro, 2 AltHold, 3 Auto, 4 Guided, 5 Loiter, 6 RTL, 9 Land, 16 PosHold, 17 Brake.
 
-## 4. Координати (найчастіше місце помилок)
+## 4. Coordinates (the most common source of errors)
 
-ArduPilot: NED (північ, схід, **вниз**), корпус FRD (вперед, вправо, вниз).
-Three.js: Y вгору, камера дивиться в −Z. Приймаємо: схід = +X, північ = −Z.
+ArduPilot: NED (north, east, **down**), body FRD (forward, right, down).
+Three.js: Y is up, the camera looks along −Z. We take: east = +X, north = −Z.
 
 ```js
 // web/frames.js
 export const nedToThree = (n, e, d) => [e, -d, -n];
 
-// ATTITUDE_QUATERNION: q1=w, q2=x, q3=y, q4=z. Повертає [x, y, z, w] для Three.js
+// ATTITUDE_QUATERNION: q1=w, q2=x, q3=y, q4=z. Returns [x, y, z, w] for Three.js
 export const quatToThree = (w, x, y, z) => [y, -z, -x, w];
 ```
 
-Обов'язкові тести на напрямок:
-- без повороту ніс дивиться на північ (−Z)
-- курс 90° → ніс на схід (+X)
-- тангаж +30° → ніс угору (+Y)
-- крен +30° (вправо) → правий бік опускається
+Required direction tests:
+- no rotation: the nose points north (−Z)
+- heading 90° → nose to the east (+X)
+- pitch +30° → nose up (+Y)
+- roll +30° (right) → the right side goes down
 
-**Плавність:** не малювати останнє значення напряму. Тримати буфер за `time_boot_ms` і показувати стан із затримкою близько 100 мс: позиція через lerp, поворот через slerp. Якщо `time_boot_ms` пішов назад, SITL перезапустили, і буфер треба очистити.
+**Smoothness:** do not draw the latest value directly. Keep a buffer by `time_boot_ms` and show the state with a delay of about 100 ms: lerp for position, slerp for rotation. If `time_boot_ms` goes backwards, SITL was restarted and the buffer must be cleared.
 
-## 5. MJPEG для Mission Planner
+## 5. MJPEG for Mission Planner
 
-Вимоги взято з коду Mission Planner (`ExtLibs/Utilities/CaptureMJPEG.cs`). Його парсер дуже простий, тому формат має бути точним:
+The requirements come from Mission Planner's code (`ExtLibs/Utilities/CaptureMJPEG.cs`). Its parser is very simple, so the format must be exact:
 
-- Відповідь: `Content-Type: multipart/x-mixed-replace; boundary=frame`
-- **Перші байти тіла одразу `--frame\r\n`.** Порожній рядок перед першою межею ламає парсер.
-- `Content-Length` обов'язковий у кожному кадрі, саме з таким регістром літер.
-- Після JPEG рівно один `\r\n`.
-- Кадри мають іти, навіть коли дрон стоїть: читання має тайм-аут близько 3 с. Якщо нового кадру немає понад 1 с, повторити останній.
-- Не стискати відповідь gzip.
+- Response: `Content-Type: multipart/x-mixed-replace; boundary=frame`
+- **The first bytes of the body are `--frame\r\n` straight away.** An empty line before the first boundary breaks the parser.
+- `Content-Length` is required in every frame, in exactly this letter case.
+- Exactly one `\r\n` after the JPEG.
+- Frames must keep coming even when the drone stands still: reading has a timeout of about 3 s. If there is no new frame for over 1 s, repeat the last one.
+- Do not gzip the response.
 
 ```js
 // src/mjpeg.js
@@ -116,79 +116,79 @@ export const framePart = (jpeg) => Buffer.concat([
 ]);
 ```
 
-- Повільний глядач: якщо `res.writableNeedDrain`, пропустити для нього кадр, а не накопичувати чергу.
-- Ще немає жодного кадру: віддавати вбудовану картинку-заглушку, а не помилку.
-- Типово 960×540, 25 к/с, якість JPEG 0.75. Якщо HUD гальмує: `--size 640x360`.
+- Slow viewer: if `res.writableNeedDrain`, skip the frame for that viewer instead of building up a queue.
+- No frames yet: serve a built-in placeholder picture, not an error.
+- Defaults: 960×540, 25 fps, JPEG quality 0.75. If the HUD is slow: `--size 640x360`.
 
-## 6. Рендер
+## 6. Rendering
 
-- `renderer.js` відкриває `/?headless=1`. Сторінка після `renderer.render()` одразу викликає `canvas.toBlob('image/jpeg', 0.75)` і шле Blob у WS `/frames`.
-- Не починати новий `toBlob`, доки не завершився попередній.
-- Записати в лог назву відеокарти через `WEBGL_debug_renderer_info`. Якщо там SwiftShader, рендер іде на процесорі: вивести попередження.
-- Якщо браузер упав, перезапустити його.
-- `http://127.0.0.1:8090/` у звичайному браузері показує ту саму сцену для налагодження, але кадрів не відправляє.
+- `renderer.js` opens `/?headless=1`. Right after `renderer.render()` the page calls `canvas.toBlob('image/jpeg', 0.75)` and sends the Blob to WS `/frames`.
+- Do not start a new `toBlob` until the previous one has finished.
+- Log the graphics card name through `WEBGL_debug_renderer_info`. If it says SwiftShader, rendering runs on the CPU: print a warning.
+- If the browser crashes, restart it.
+- `http://127.0.0.1:8090/` in a normal browser shows the same scene for debugging but sends no frames.
 
-### Сцена, перша версія
-Головне, щоб **відчувався рух і висота**:
-- земля 4×4 км із сіткою: тонкі лінії кожні 10 м, товсті кожні 100 м
-- небо з градієнтом, легкий туман, сонце з тінями поблизу дрона
-- кілька сотень дерев і будинків (InstancedMesh), розставлених із фіксованим seed
-- вільне коло радіусом 30 м довкола точки зльоту й позначка H у центрі
+### Scene, first version
+The main thing is to **feel motion and height**:
+- 4×4 km ground with a grid: thin lines every 10 m, thick ones every 100 m
+- gradient sky, light fog, sun with shadows near the drone
+- a few hundred trees and buildings (InstancedMesh) placed with a fixed seed
+- a clear circle of 30 m radius around the takeoff point, with an H mark in the centre
 
-### Камери
-- `fpv` (типова): на носі дрона, нахил угору `--tilt 0`, FOV 90
-- `chase`: 6 м позаду й 2 м вище, повертається за курсом, але не за креном
+### Cameras
+- `fpv` (default): on the drone's nose, up-tilt `--tilt 0`, FOV 90
+- `chase`: 6 m behind and 2 m above, follows the heading but not the roll
 
-HUD у кадрі не малювати: Mission Planner накладає свій.
+Do not draw a HUD in the frame: Mission Planner overlays its own.
 
-## 7. Запуск
+## 7. Running
 
 ```
-npm start                        SITL на 127.0.0.1:5762
+npm start                        SITL at 127.0.0.1:5763
 npm start -- --camera chase
-npm run demo                     без SITL, дрон літає по колу
+npm run demo                     no SITL, the drone flies in circles
 npm test
 ```
 
-Аргументи: `--sitl host:port`, `--port 8090`, `--camera fpv|chase`, `--fov`, `--tilt`, `--size`, `--fps`.
-Сервер слухає лише `127.0.0.1`. Ctrl+C закриває також headless-браузер.
-`GET /api/status` повертає: чи є SITL, вік останнього повідомлення, режим, armed, к/с, кількість глядачів.
+Arguments: `--sitl host:port`, `--port 8090`, `--camera fpv|chase`, `--fov`, `--tilt`, `--size`, `--fps`.
+The server listens on `127.0.0.1` only. Ctrl+C also closes the headless browser.
+`GET /api/status` returns: whether SITL is there, age of the last message, mode, armed, fps, number of viewers.
 
-### У Mission Planner
-1. Simulation → Multirotor, дочекатися підключення.
+### In Mission Planner
+1. Simulation → Multirotor, wait for the connection.
 2. `npm start`
-3. Flight Data → правий клік на HUD → **Video → Set MJPEG source**
-4. Вставити `http://127.0.0.1:8090/camera.mjpg` → OK. Щоб зупинити відео: той самий пункт → Cancel.
+3. Flight Data → right-click the HUD → **Video → Set MJPEG source**
+4. Paste `http://127.0.0.1:8090/camera.mjpg` → OK. To stop the video: the same item → Cancel.
 
-## 8. Етапи
+## 8. Stages
 
-Робити по одному. Після кожного зупинитися й дати користувачу перевірити.
+Do them one at a time. After each, stop and let the user check.
 
-**Етап 1. Відео без SITL.** Сервер, проста сцена, headless-рендер, MJPEG, `npm run demo`.
-Перевірка: картинка рухається в HUD Mission Planner не менше 5 хвилин.
+**Stage 1. Video without SITL.** Server, simple scene, headless rendering, MJPEG, `npm run demo`.
+Check: the picture moves in the Mission Planner HUD for at least 5 minutes.
 
-**Етап 2. Справжній політ.** MAVLink, координати, інтерполяція, перепідключення.
-Перевірка: Takeoff на 20 м, потім Fly To Here на схід, північ, угору. Напрямок у кадрі збігається з картою. Перезапуск SITL не ламає програму.
+**Stage 2. A real flight.** MAVLink, coordinates, interpolation, reconnecting.
+Check: Takeoff to 20 m, then Fly To Here to the east, north and up. The direction in the frame matches the map. Restarting SITL does not break the program.
 
-**Етап 3. Адекватна картинка.** Дерева, будинки, тіні, небо, камера chase.
-Перевірка: на висоті 5, 20 і 100 м різницю видно на око, 25 к/с тримаються.
+**Stage 3. A decent picture.** Trees, buildings, shadows, sky, chase camera.
+Check: the difference between 5, 20 and 100 m altitude is visible to the eye, and 25 fps holds.
 
-**Етап 4. За бажанням.** Точки маршруту в сцені (читання місії через MISSION_REQUEST_LIST), реальна місцевість: супутникові тайли й рельєф навколо Home.
+**Stage 4. Optional.** Waypoints in the scene (reading the mission through MISSION_REQUEST_LIST), real terrain: satellite tiles and relief around Home.
 
-## 9. Тести
+## 9. Tests
 
-- `frames.js`: чотири перевірки з розділу 4
-- MJPEG: прочитати потік так само, як Mission Planner (рядки заголовків до порожнього, `Content-Length` байтів, один рядок), і отримати 3 цілі JPEG поспіль
-- MAVLink: фейковий TCP-сервер, розрив з'єднання, успішне перепідключення та повторний запит інтервалів
-- жоден модуль не надсилає команд, крім дозволених у розділі 3
+- `frames.js`: the four checks from section 4
+- MJPEG: read the stream the way Mission Planner does (header lines until an empty one, `Content-Length` bytes, one line) and get 3 whole JPEGs in a row
+- MAVLink: a fake TCP server, a dropped connection, a successful reconnect and a repeated interval request
+- no module sends any commands except those allowed in section 3
 
-## 10. Правила для Claude Code
+## 10. Rules for Claude Code
 
-- Користувач сильний у вебі, але новачок у дронах: терміни ArduPilot коротко пояснювати.
-- Не додавати залежностей поза списком без пояснення.
-- Не вгадувати API `node-mavlink`: подивитися типи й README у `node_modules`.
-- Схожий проєкт для натхнення: https://github.com/Akceptor/rover-sim (ровер, власна фізика). Файлу ліцензії в ньому немає, тому код не копіювати.
+- The user is strong in web development but new to drones: briefly explain ArduPilot terms.
+- Do not add dependencies outside the list without an explanation.
+- Do not guess the `node-mavlink` API: look at the types and README in `node_modules`.
+- A similar project for inspiration: https://github.com/Akceptor/rover-sim (a rover, its own physics). It has no licence file, so do not copy its code.
 
-## 11. Перший запит
+## 11. First request
 
-> Прочитай SPEC.md. Зроби лише етап 1. Спершу коротко опиши план, потім пиши код і тести. Наприкінці скажи, що запустити й що я маю побачити в Mission Planner.
+> Read SPEC.md. Do only stage 1. First briefly describe the plan, then write the code and tests. At the end, tell me what to run and what I should see in Mission Planner.
