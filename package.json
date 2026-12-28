@@ -1,5 +1,5 @@
 {
-  "name": "sitl-viewer",
+  "name": "ardupilot-sitl-camera",
   "version": "0.1.0",
   "private": true,
   "type": "module",

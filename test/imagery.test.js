@@ -16,7 +16,7 @@ const T = { z: 18, x: 239691, y: 158540 };
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
 async function tempDir() {
-  const d = await mkdtemp(path.join(tmpdir(), 'sitl-viewer-img-'));
+  const d = await mkdtemp(path.join(tmpdir(), 'ardupilot-sitl-camera-img-'));
   after(() => rm(d, { recursive: true, force: true, maxRetries: 5 }));
   return d;
 }
