@@ -5,7 +5,7 @@ import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assembleRings, buildingHeight, parseOverpass, osmCell, cellIndexOf, overpassQuery, OsmData } from '../src/osm.js';
-import { osmToScene, pointInRing } from '../web/osm.js';
+import { osmToScene, pointInRing, ringTester } from '../web/osm.js';
 import { nedToGeo } from '../web/frames.js';
 import { CLEAR_RADIUS } from '../web/layout.js';
 
@@ -124,7 +124,7 @@ async function fakeOverpass(handler) {
   return { url: `http://127.0.0.1:${srv.address().port}/api/interpreter`, hits };
 }
 async function tempDir() {
-  const d = await mkdtemp(path.join(tmpdir(), 'sitl-viewer-osm-'));
+  const d = await mkdtemp(path.join(tmpdir(), 'ardupilot-sitl-camera-osm-'));
   after(() => rm(d, { recursive: true, force: true }));
   return d;
 }
@@ -185,4 +185,10 @@ test('OsmData: one query at a time; after 429 it backs off for Retry-After inste
   await assert.rejects(osm.get(2, 2), /slow down, next try in 1[12]\d s/);
   assert.equal(up.hits.length, hitsBefore, 'no request sent while backing off');
   assert.equal(osm.stats.rateLimited, 1);
+});
+
+test('ringTester answers exactly as pointInRing', () => {
+  const ring = Array.from({ length: 400 }, (_, i) => { const a = (i / 400) * 2 * Math.PI, r = 200 + 90 * Math.sin(a * 17); return [r * Math.cos(a), Math.round(r * Math.sin(a))]; });
+  const within = ringTester(ring);
+  for (let x = -300; x <= 300; x += 7) for (let z = -300; z <= 300; z += 5) assert.equal(within(x, z), pointInRing(x, z, ring), `${x}, ${z}`);
 });

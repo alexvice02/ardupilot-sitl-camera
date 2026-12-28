@@ -99,7 +99,7 @@ async function fakeUpstream(handler) {
   return { url: `http://127.0.0.1:${srv.address().port}/terrarium`, hits };
 }
 async function tempDir() {
-  const d = await mkdtemp(path.join(tmpdir(), 'sitl-viewer-cache-'));
+  const d = await mkdtemp(path.join(tmpdir(), 'ardupilot-sitl-camera-cache-'));
   after(() => rm(d, { recursive: true, force: true }));
   return d;
 }

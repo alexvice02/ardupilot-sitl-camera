@@ -10,13 +10,14 @@ import { MavlinkSource } from './mavlink.js';
 import { DemTiles } from './tiles.js';
 import { ApTerrain } from './ap-terrain.js';
 import { OsmData } from './osm.js';
+import { Vehicles } from './vehicles.js';
 import { ImageryTiles, chooseProviders, readMapboxToken } from './imagery.js';
 
-const HELP = `SITL Viewer: FPV picture of an ArduPilot SITL flight as MJPEG for Mission Planner.
+const HELP = `ArduPilot SITL Camera: FPV picture of an ArduPilot SITL flight as MJPEG for Mission Planner.
 
 Usage: npm start -- [options]      (npm run demo  = fake flight without SITL)
 
-  --sitl host:port   SITL MAVLink TCP port            (default 127.0.0.1:5762)
+  --sitl host:port   SITL MAVLink TCP port            (default 127.0.0.1:5763)
   --port N           HTTP port, 127.0.0.1 only        (default 8090)
   --camera fpv|chase camera                           (default fpv)
   --fov DEG          horizontal field of view         (default 90)
@@ -28,6 +29,7 @@ Usage: npm start -- [options]      (npm run demo  = fake flight without SITL)
   --world osm|generated  real buildings/woods from OpenStreetMap, or the made-up villages (default osm)
   --imagery auto|mapbox|act|off  photos on the ground (default auto: ACT aerial photos around Canberra,
                      Mapbox elsewhere if mapbox-token.txt exists)
+  --vehicles on|off  3D vehicles where the photos show them (default on; needs photos and --world osm)
   --demo             fake telemetry, no SITL needed
   --no-browser       do not start the headless renderer (debug: open / in a browser)
   --browser PATH     explicit Chrome/Chromium executable
@@ -38,7 +40,7 @@ export function parseConfig(argv) {
   const { values } = parseArgs({
     args: argv,
     options: {
-      sitl: { type: 'string', default: '127.0.0.1:5762' },
+      sitl: { type: 'string', default: '127.0.0.1:5763' },
       port: { type: 'string', default: '8090' },
       camera: { type: 'string', default: 'fpv' },
       fov: { type: 'string', default: '90' },
@@ -49,6 +51,8 @@ export function parseConfig(argv) {
       terrain: { type: 'string', default: 'on' },
       world: { type: 'string', default: 'osm' },
       imagery: { type: 'string', default: 'auto' },
+      vehicles: { type: 'string', default: 'on' },
+      'ground-details': { type: 'string', default: 'on' },
       demo: { type: 'boolean', default: false },
       'no-browser': { type: 'boolean', default: false },
       browser: { type: 'string' },
@@ -68,6 +72,7 @@ export function parseConfig(argv) {
   if (!['on', 'off'].includes(values.terrain)) throw new Error(`--terrain must be on or off, got "${values.terrain}"`);
   if (!['osm', 'generated'].includes(values.world)) throw new Error(`--world must be osm or generated, got "${values.world}"`);
   if (!['auto', 'mapbox', 'act', 'off'].includes(values.imagery)) throw new Error(`--imagery must be auto, mapbox, act or off, got "${values.imagery}"`);
+  if (!['on', 'off'].includes(values.vehicles)) throw new Error(`--vehicles must be on or off, got "${values.vehicles}"`);
   const [sitlHost, sitlPort] = values.sitl.split(':');
 
   return {
@@ -77,7 +82,7 @@ export function parseConfig(argv) {
     browserPath: values.browser,
     imagery: values.demo ? 'off' : values.imagery, // the demo has no map position
     port: num('port', values.port, 1, 65535),
-    sitl: { host: sitlHost || '127.0.0.1', port: num('sitl port', sitlPort ?? '5762', 1, 65535) },
+    sitl: { host: sitlHost || '127.0.0.1', port: num('sitl port', sitlPort ?? '5763', 1, 65535) },
     // Sent to the page via /api/config:
     render: {
       demo: values.demo,
@@ -91,6 +96,8 @@ export function parseConfig(argv) {
       terrain: values.terrain === 'on' && !values.demo, // the demo has no map position
       world: values.demo ? 'generated' : values.world,
       imagery: !values.demo && values.imagery !== 'off',
+      vehicles: !values.demo && values.imagery !== 'off' && values.world === 'osm' && values.vehicles === 'on',
+      groundDetails: !values.demo && values.imagery !== 'off' && values.world === 'osm' && values['ground-details'] === 'on',
     },
   };
 }
@@ -124,8 +131,8 @@ async function main() {
     source = new DemoSource();
     log('demo telemetry: circling Home, 60 m radius, 10-40 m altitude');
   } else {
-    // Mission Planner holds SITL's first port (5760); we take the second one, 5762, and 5763 as a spare.
-    const fallbackPort = cfg.sitl.port === 5762 ? 5763 : null;
+    // Mission Planner holds SITL's first port (5760); we take the third one, 5763, and 5762 as a spare.
+    const fallbackPort = cfg.sitl.port === 5763 ? 5762 : null;
     source = new MavlinkSource({ ...cfg.sitl, fallbackPort, log });
     log(`SITL: connecting to ${cfg.sitl.host}:${cfg.sitl.port}${fallbackPort ? ` (or ${fallbackPort})` : ''}`);
   }
@@ -134,7 +141,8 @@ async function main() {
   const tiles = cfg.render.terrain ? new DemTiles({ log }) : null;
   const ground = cfg.render.terrain ? new ApTerrain({ log }) : null;
   const osm = cfg.render.world === 'osm' ? new OsmData({ log }) : null;
-  const server = createServer({ hub, config: cfg.render, source, tiles, osm, imagery, ground, log });
+  const vehicles = cfg.render.vehicles ? new Vehicles({ imagery, log }) : null;
+  const server = createServer({ hub, config: cfg.render, source, tiles, osm, imagery, vehicles, ground, log });
   source.start(); // after createServer, so the server sees the first 'link' message
   await new Promise((resolve, reject) => {
     server.once('error', reject);

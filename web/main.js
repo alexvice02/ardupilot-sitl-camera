@@ -11,6 +11,9 @@ import { fetchDemTile, DemSampler, groundModel } from './terrain.js';
 import { makeImageryLayer } from './imagery-layer.js';
 import { Obstacles, metresPerPixel, photoTreePieces, placePhotoTrees, tileToGeo } from './photo-trees.js';
 import { CANOPY_ZOOM } from './canopy.js';
+import { placeVehicles } from './vehicles.js';
+import { makeSurfaceLayer } from './surface-layer.js';
+import { RoadIndex, drivesLeft } from './surface.js';
 import { osmToScene } from './osm.js';
 import { generateChunk } from './layout.js';
 import { Streamer, DemStream, osmPieces, genPieces, cellBoundsXZ } from './stream.js';
@@ -42,10 +45,11 @@ document.body.appendChild(renderer.domElement);
 }
 
 const imagery = cfg.imagery ? makeImageryLayer(renderer) : null;
-const world = createWorld({ imagery });
+const surface = cfg.groundDetails ? makeSurfaceLayer(renderer, onGroundCell) : null;
+const world = createWorld({ imagery, surface });
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 5000);
 
-// --- status notice drawn into the frame ("Очікування позиції" etc.) ---------------------------
+// --- status notice drawn into the frame ("Waiting for position" etc.) ---------------------------
 // Not a HUD (Mission Planner draws its own); just a line of text when there is nothing real to show.
 const notice = (() => {
   const canvas = document.createElement('canvas');
@@ -123,7 +127,7 @@ const genStream = new Streamer({
   onRemove: (key) => world.removePiece(key),
   concurrency: 1,
 });
-let osmStream = null, treeStream = null;
+let osmStream = null, treeStream = null, vehicleStream = null;
 
 /** Trees of a photo tile, found by the background thread. */
 const findTreesInTile = (() => {
@@ -138,6 +142,17 @@ const findTreesInTile = (() => {
   });
 })();
 
+/** Roads and small things of a map cell arrived from the ground thread (or it has none: then without them). */
+function onGroundCell({ cell, roads, fields, props, error }) {
+  const key = `osm:${cell[0]}:${cell[1]}`, w = geo.streets;
+  if (!w?.wanted.has(key)) return;
+  if (error) { w.failed.add(key); setTimeout(() => { if (geo.streets === w && w.wanted.has(key)) surface.loadCell(...cell); }, 60_000); return; }
+  w.failed.delete(key);
+  w.roads.add(key, roads, fields);
+  w.ready.add(key);
+  world.addStreet(`street:${key}`, props, w.centre(w.wanted.get(key)));
+}
+
 /** Start (or restart, if SITL moved) streaming OpenStreetMap cells around the drone. */
 function startOsm() {
   if (cfg.world !== 'osm' || !geo.origin || !geo.home) return;
@@ -146,10 +161,16 @@ function startOsm() {
   geo.osmKey = key;
   osmStream?.clear();
   treeStream?.clear();
+  vehicleStream?.clear();
   const obstacles = new Obstacles();
   const origin = geo.origin;
+  for (const k of geo.streets?.wanted.keys() ?? []) world.removePiece(`street:${k}`);
+  geo.streets = { wanted: new Map(), ready: new Set(), failed: new Set(), roads: new RoadIndex(drivesLeft(origin.lat, origin.lon)), centre: null };
+  const streets = geo.streets;
+  surface?.setOrigin(origin);
   const [hx, , hz] = nedToThree(geo.home.ned[0], geo.home.ned[1], 0);
   const op = osmPieces(origin);
+  streets.centre = op.centre;
   osmStream = new Streamer({
     ...op,
     load: async (c) => {
@@ -165,16 +186,34 @@ function startOsm() {
       }
       world.addOsmPiece(c.key, objs, op.centre(c));
       obstacles.add(c.key, objs);
+      if (surface) { streets.wanted.set(c.key, c); surface.loadCell(c.i, c.j); }
       geo.osmCells++;
     },
-    onRemove: (k) => { world.removePiece(k); obstacles.remove(k); geo.osmCells--; },
+    onRemove: (k) => { world.removePiece(k); obstacles.remove(k); geo.osmCells--; streets.wanted.delete(k); streets.ready.delete(k); streets.roads.remove(k); world.removePiece(`street:${k}`); },
   });
+  const cells = osmStream;
+  const cellReady = (k) => cells.state.get(k)?.status === 'loaded' && (!surface || streets.ready.has(k) || streets.failed.has(k));
+  if (cfg.vehicles) {
+    const vp = photoTreePieces(origin, cellReady, 800, 'vehicles');
+    geo.vehicles = new Map();
+    vehicleStream = new Streamer({
+      ...vp,
+      load: async (t) => {
+        const res = await fetch(`/api/vehicles/${t.x}/${t.y}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return placeVehicles(t, await res.json(), origin, [hx, hz], obstacles, streets.roads);
+      },
+      onAdd: (t, list) => { geo.vehicles.set(t.key, list); if (list.length) world.addVehicles(t.key, list, vp.centre(t)); },
+      onRemove: (k) => { geo.vehicles.delete(k); world.removePiece(k); },
+      unloadRadius: 1300,
+    });
+  }
   if (!findTreesInTile) return;
-  const cells = osmStream, tp = photoTreePieces(origin, (k) => cells.state.get(k)?.status === 'loaded');
+  const tp = photoTreePieces(origin, cellReady);
   geo.photoTrees = new Map();
   treeStream = new Streamer({
     ...tp,
-    load: async (t) => placePhotoTrees(t, await findTreesInTile(t), origin, [hx, hz], obstacles),
+    load: async (t) => placePhotoTrees(t, await findTreesInTile(t), origin, [hx, hz], obstacles).filter((o) => !streets.roads.open(o.x, o.z)),
     onAdd: (t, trees) => { geo.photoTrees.set(t.key, trees.length); if (trees.length) world.addPhotoTrees(t.key, trees, tp.centre(t)); },
     onRemove: (k) => { geo.photoTrees.delete(k); world.removePiece(k); },
     unloadRadius: 1900,
@@ -226,6 +265,7 @@ setInterval(async () => {
     genStream.update(pos.x, pos.z);
     osmStream?.update(pos.x, pos.z);
     treeStream?.update(pos.x, pos.z);
+    vehicleStream?.update(pos.x, pos.z);
     if (geo.ground && geo.origin) {
       const [lat, lon] = nedToGeo(geo.origin, -pos.z, pos.x);
       if (await heights.stream.ensure(lat, lon, 3000)) {
@@ -243,6 +283,7 @@ setInterval(async () => {
 if (imagery) {
   setInterval(() => {
     if (geo.origin && buffer.has('pos')) imagery.update(geo.origin, pos.x, pos.z, pos.y - world.groundY(pos.x, pos.z));
+    if (geo.origin && buffer.has('pos')) surface?.update(pos.x, pos.z, pos.y - world.groundY(pos.x, pos.z));
   }, 250);
 }
 
@@ -304,7 +345,7 @@ function updateState() {
   if (p) pos.set(...nedToThree(...p));
   else pos.set(0, 0, 0); // no EKF position yet: sit at Home
 
-  notice.set(!link.connected ? 'Немає зв’язку з SITL' : !p ? 'Очікування позиції' : null);
+  notice.set(!link.connected ? 'No connection to SITL' : !p ? 'Waiting for position' : null);
 }
 
 function placeCamera() {
@@ -342,7 +383,10 @@ window.__debugState = () => ({
   hasTerrain: geo.ground ? heights.name : null,
   pieces: world.pieceCount(),
   imagery: imagery?.stream.counts() ?? null,
+  surface: surface?.stream?.counts() ?? null,
+  streetCells: geo.streets?.ready.size ?? 0,
   photoTrees: geo.photoTrees ? { tiles: geo.photoTrees.size, trees: [...geo.photoTrees.values()].reduce((a, b) => a + b, 0) } : null,
+  vehicles: geo.vehicles ? { tiles: geo.vehicles.size, vehicles: [...geo.vehicles.values()].reduce((a, b) => a + b.length, 0) } : null,
   meshY: (() => { // where the drawn ground really is under the camera
     const g = world.scene.getObjectByName('ground');
     const rc = new THREE.Raycaster(new THREE.Vector3(camera.position.x, 5000, camera.position.z), new THREE.Vector3(0, -1, 0));
@@ -357,6 +401,7 @@ function renderFrame() {
   placeCamera();
   world.update(camera, performance.now() / 1000);
   imagery?.flush();
+  surface?.flush();
   renderer.clear();
   renderer.render(world.scene, camera);
   notice.draw();

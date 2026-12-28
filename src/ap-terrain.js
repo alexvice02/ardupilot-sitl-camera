@@ -71,7 +71,7 @@ export class ApTerrain {
     if (!zip) {
       this.log(`terrain: downloading ${name} from terrain.ardupilot.org (5-10 MB, once)`);
       try {
-        const res = await fetch(`${this.upstream}/${name}.hgt.zip`, { headers: { 'User-Agent': 'sitl-viewer (local SITL visualisation)' }, signal: AbortSignal.timeout(90_000) });
+        const res = await fetch(`${this.upstream}/${name}.hgt.zip`, { headers: { 'User-Agent': 'ardupilot-sitl-camera (local SITL visualisation)' }, signal: AbortSignal.timeout(90_000) });
         if (res.status === 404) return null;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         zip = Buffer.from(await res.arrayBuffer());

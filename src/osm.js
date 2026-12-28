@@ -45,6 +45,23 @@ export function overpassQuery(cell) {
 out geom;`;
 }
 
+/** What lies on the ground and small things on it: a second query, so older caches of the first stay valid. */
+export function groundQuery(cell) {
+  const b = [cell.south, cell.west, cell.north, cell.east].map((v) => v.toFixed(6)).join(',');
+  return `[out:json][timeout:90];
+(
+  way["highway"](${b});
+  way["leisure"~"^(pitch|track|playground)$"](${b});
+  relation["leisure"~"^(pitch|track)$"]["type"="multipolygon"](${b});
+  way["amenity"="parking"](${b});
+  way["natural"="sand"](${b});
+  way["barrier"~"^(fence|wall|hedge|retaining_wall)$"](${b});
+  node["highway"="street_lamp"](${b});
+  node["amenity"="bench"](${b});
+);
+out geom;`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parsing Overpass JSON into compact features (coordinates as [lat, lon]).
 
@@ -145,6 +162,58 @@ export function parseOverpass(json) {
   return out;
 }
 
+const PAVING = /^(paving_stones|sett|cobblestone|unhewn_cobblestone|concrete:plates|bricks?)/;
+const LOOSE = /^(unpaved|compacted|gravel|fine_gravel|pebblestone|ground|dirt|earth|sand|mud|clay|woodchips)$/;
+/** Surface tag -> 'hard' (asphalt, concrete), 'paving', 'loose', 'grass' or null when it isn't said. */
+export function surfaceClass(s) {
+  if (!s) return null;
+  if (PAVING.test(s)) return 'paving';
+  if (LOOSE.test(s)) return 'loose';
+  if (/grass|turf/.test(s)) return 'grass';
+  return 'hard';
+}
+
+/**
+ * Overpass answer to groundQuery -> compact features (coordinates as [lat, lon]).
+ * roads: line, kind, lanes, oneway, surface;  areas: pitch | track | playground | parking | sand;
+ * barriers: fence | wall | hedge;  points: lamp | bench.
+ */
+export function parseGround(json) {
+  const out = { roads: [], areas: [], barriers: [], points: [] };
+  const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : undefined; };
+  for (const e of json.elements ?? []) {
+    const t = e.tags ?? {};
+    if (e.type === 'node') {
+      if (t.highway === 'street_lamp') out.points.push({ kind: 'lamp', at: [e.lat, e.lon] });
+      else if (t.amenity === 'bench') out.points.push({ kind: 'bench', at: [e.lat, e.lon], ...(num(t.direction) !== undefined ? { direction: num(t.direction) } : {}) });
+      continue;
+    }
+    const area = ['pitch', 'track', 'playground'].includes(t.leisure) ? t.leisure : t.amenity === 'parking' ? 'parking' : t.natural === 'sand' ? 'sand' : null;
+    if (area) {
+      if ((num(t.layer) ?? 0) > 0 || /underground|multi-storey|rooftop/.test(t.parking ?? '')) continue;
+      const { outers } = e.type === 'way' ? { outers: assembleRings([pts(e.geometry)]) } : relationRings(e);
+      for (const ring of outers) out.areas.push({ id: e.id, kind: area, sport: t.sport, surface: surfaceClass(t.surface), ring });
+    } else if (e.type === 'way' && t.highway) {
+      const line = pts(e.geometry);
+      if (line.length < 2 || (t.tunnel && t.tunnel !== 'no') || /^(construction|proposed|corridor|elevator|platform|steps)$/.test(t.highway) || t.indoor === 'yes') continue;
+      const oneway = t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0;
+      out.roads.push({
+        id: e.id, kind: t.highway, line, lanes: num(t.lanes), width: num(t.width), oneway, surface: surfaceClass(t.surface),
+        area: t.area === 'yes' && line.length > 3 ? 1 : undefined, bridge: t.bridge && t.bridge !== 'no' ? 1 : undefined, junction: t.junction ? 1 : undefined,
+      });
+    } else if (e.type === 'way' && t.barrier) {
+      const line = pts(e.geometry), kind = t.barrier === 'retaining_wall' ? 'wall' : t.barrier;
+      if (line.length > 1) out.barriers.push({ kind, line, height: num(t.height) });
+    }
+  }
+  return out;
+}
+
+const KINDS = {
+  objects: { prefix: '', query: overpassQuery, parse: parseOverpass },
+  ground: { prefix: 'ground_', query: groundQuery, parse: parseGround },
+};
+
 function relationRings(rel) {
   const members = rel.members ?? [];
   const lines = (role) => members.filter((m) => m.type === 'way' && (m.role || 'outer') === role).map((m) => pts(m.geometry));
@@ -173,8 +242,10 @@ export class OsmData {
   file(key) { return path.join(this.cacheDir, 'osm', `${key}.json`); }
 
   /** Parsed features of map cell (i, j), plus the cell itself. */
-  async get(i, j) {
+  async get(i, j, kind = 'objects') {
     const cell = osmCell(i, j);
+    cell.key = KINDS[kind].prefix + cell.key;
+    cell.kind = kind;
     if (this.parsed.has(cell.key)) return this.parsed.get(cell.key);
     if (!this.inflight.has(cell.key)) {
       this.inflight.set(cell.key, this._load(cell).finally(() => this.inflight.delete(cell.key)));
@@ -203,7 +274,7 @@ export class OsmData {
         raw = cached.raw;
       }
     }
-    const parsed = { cell, ...parseOverpass(raw) };
+    const parsed = { cell, ...KINDS[cell.kind].parse(raw) };
     this.parsed.set(cell.key, parsed);
     // Keep memory bounded on long flights: forget the oldest parsed cells (they stay on disk).
     while (this.parsed.size > 64) this.parsed.delete(this.parsed.keys().next().value);
@@ -223,13 +294,13 @@ export class OsmData {
       this.stats.failures++;
       throw new Error(`Overpass asked to slow down, next try in ${Math.ceil(wait / 1000)} s`);
     }
-    const body = new URLSearchParams({ data: overpassQuery(cell) });
+    const body = new URLSearchParams({ data: KINDS[cell.kind].query(cell) });
     let lastError;
     for (const url of this.endpoints) {
       try {
         const res = await fetch(url, {
           method: 'POST', body,
-          headers: { 'User-Agent': 'sitl-viewer (local SITL visualisation)' },
+          headers: { 'User-Agent': 'ardupilot-sitl-camera (local SITL visualisation)' },
           signal: AbortSignal.timeout(120_000),
         });
         if (res.status === 429 || res.status === 503) {
@@ -243,7 +314,7 @@ export class OsmData {
         const raw = await res.json();
         if (!Array.isArray(raw.elements)) throw new Error('unexpected answer');
         this.stats.downloads++;
-        this.log(`osm: downloaded ${raw.elements.length} features for cell ${cell.south},${cell.west} from ${new URL(url).host}`);
+        this.log(`osm: downloaded ${raw.elements.length} ${cell.kind === 'ground' ? 'ground features' : 'features'} for cell ${cell.south},${cell.west} from ${new URL(url).host}`);
         return raw;
       } catch (e) {
         lastError = e;
@@ -254,15 +325,16 @@ export class OsmData {
     throw new Error(`OpenStreetMap data unavailable: ${lastError?.message}`);
   }
 
-  /** GET /api/osm?i=..&j=..  (cell indices, see osmCell) */
+  /** GET /api/osm?i=..&j=..[&kind=ground]  (cell indices, see osmCell) */
   async handle(req, res, url) {
     const i = Number(url.searchParams.get('i')), j = Number(url.searchParams.get('j'));
     const max = Math.round(180 / CELL_DEG);
-    if (!Number.isInteger(i) || !Number.isInteger(j) || Math.abs(i) > max / 2 || Math.abs(j) > max) {
+    const kind = url.searchParams.get('kind') ?? 'objects';
+    if (!Object.hasOwn(KINDS, kind) || !Number.isInteger(i) || !Number.isInteger(j) || Math.abs(i) > max / 2 || Math.abs(j) > max) {
       return res.writeHead(400).end('bad cell');
     }
     try {
-      const data = await this.get(i, j);
+      const data = await this.get(i, j, kind);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(data));
     } catch (e) {
