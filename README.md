@@ -178,10 +178,10 @@ data are still used.
 
 ## Troubleshooting
 
-**Notices in the frame** (currently in Ukrainian)
-- «Немає зв’язку з SITL» ("No connection to SITL"): the TCP connection to 5763/5762 failed, or the autopilot has been silent for
+**Notices in the frame**
+- "No connection to SITL": the TCP connection to 5763/5762 failed, or the autopilot has been silent for
   over 3 s. The viewer retries every 1.5 s.
-- «Очікування позиції» ("Waiting for position"): connected, but the EKF (ArduPilot's position estimator) has no position yet, so
+- "Waiting for position": connected, but the EKF (ArduPilot's position estimator) has no position yet, so
   LOCAL_POSITION_NED is not being sent. The drone stays at (0,0,0).
 
 **The HUD is slow.** Try `--size 640x360`. Also check the log for the graphics card name: a SwiftShader warning means

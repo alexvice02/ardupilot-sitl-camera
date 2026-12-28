@@ -49,7 +49,7 @@ const surface = cfg.groundDetails ? makeSurfaceLayer(renderer, onGroundCell) : n
 const world = createWorld({ imagery, surface });
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 5000);
 
-// --- status notice drawn into the frame ("Очікування позиції" etc.) ---------------------------
+// --- status notice drawn into the frame ("Waiting for position" etc.) ---------------------------
 // Not a HUD (Mission Planner draws its own); just a line of text when there is nothing real to show.
 const notice = (() => {
   const canvas = document.createElement('canvas');
@@ -345,7 +345,7 @@ function updateState() {
   if (p) pos.set(...nedToThree(...p));
   else pos.set(0, 0, 0); // no EKF position yet: sit at Home
 
-  notice.set(!link.connected ? 'Немає зв’язку з SITL' : !p ? 'Очікування позиції' : null);
+  notice.set(!link.connected ? 'No connection to SITL' : !p ? 'Waiting for position' : null);
 }
 
 function placeCamera() {
