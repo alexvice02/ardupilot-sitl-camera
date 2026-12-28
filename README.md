@@ -3,6 +3,10 @@
 A 3D FPV camera view for [ArduPilot SITL](https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html), shown
 as live video in the Mission Planner HUD.
 
+![A simulated flight over a city, seen in the Mission Planner HUD](docs/hud.gif)
+
+*Mission Planner HUD, 2× speed. Imagery © Mapbox, © Maxar; map data © OpenStreetMap contributors.*
+
 SITL simulates the flight but gives you no picture. ArduPilot SITL Camera reads the telemetry, draws what the drone's camera would
 see, and serves it as an MJPEG stream that Mission Planner can open. It only draws: it computes no physics and never
 controls the vehicle.
