@@ -1,133 +1,196 @@
 # SITL Viewer
 
-Малює 3D-вигляд із камери дрона під час польоту в ArduPilot SITL і віддає його як MJPEG у HUD Mission Planner.
-Технічне завдання: [SPEC.md](SPEC.md).
+A 3D FPV camera view for [ArduPilot SITL](https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html), shown
+as live video in the Mission Planner HUD.
 
-**Стан: етап 4 (4a, 4b, 4d).** Справжній політ із SITL, плавна інтерполяція, тіні, хмари, камера chase,
-точки маршруту з місії, рельєф, аерознімки на землі, справжні будинки й ліси з OpenStreetMap.
+SITL simulates the flight but gives you no picture. SITL Viewer reads the telemetry, draws what the drone's camera would
+see, and serves it as an MJPEG stream that Mission Planner can open. It only draws: it computes no physics and never
+controls the vehicle.
 
-## Запуск (Windows, PowerShell)
+- **The real place**: relief from the same elevation data SITL uses, aerial photos on the ground, buildings and woods
+  from OpenStreetMap, trees and vehicles recognised in the photos.
+- **No edges**: the world loads around the drone as it flies.
+- **Smooth motion**: 50 Hz telemetry with interpolation, FPV and chase cameras, sun shadows, clouds.
+- **Your mission in the frame**: numbered waypoints and the route line, read from the autopilot.
+- **Works offline** with whatever is already cached; the demo mode needs neither SITL nor the internet.
 
-Потрібні Node.js 22+ і встановлений Google Chrome або Microsoft Edge.
+## Requirements
 
-```powershell
-cd D:\fpv_visualiser
+- Node.js 22+
+- Google Chrome or Microsoft Edge
+- Mission Planner with SITL running ArduCopter (not needed for the demo)
+
+Developed and tested on Windows, on the same machine as Mission Planner and SITL. If you use WSL, see [Troubleshooting](#troubleshooting).
+
+## Quick start
+
+Clone or download this repository, then in its folder:
+
+```sh
 npm install
-npm start             # SITL на 127.0.0.1:5762 (запасний 5763)
-npm run demo          # без SITL: дрон літає по колу
-npm test
+npm run demo          # no SITL needed: a drone flies in circles
 ```
 
-Mission Planner: Flight Data → правий клік на HUD → **Video → Set MJPEG source** →
-`http://127.0.0.1:8090/camera.mjpg` → OK. Щоб вимкнути відео: той самий пункт → Cancel.
+Open <http://127.0.0.1:8090/> in a browser to see the scene.
 
-| URL | Що там |
+For a real flight:
+
+1. In Mission Planner: Simulation → Multirotor, wait until it connects.
+2. Run `npm start`. It connects to SITL at `127.0.0.1:5763` (falls back to 5762).
+3. Flight Data → right-click the HUD → **Video → Set MJPEG source** → `http://127.0.0.1:8090/camera.mjpg` → OK.
+
+To stop the video, choose the same menu item and press Cancel.
+
+Around Canberra (SITL's default location in Mission Planner) aerial photos work without any key. For photos elsewhere,
+add a [Mapbox token](#ground-imagery).
+
+| URL | What it is |
 |---|---|
-| `http://127.0.0.1:8090/camera.mjpg` | потік для Mission Planner |
-| `http://127.0.0.1:8090/` | та сама сцена у звичайному браузері для налагодження, з оверлеєм; кадрів не надсилає |
-| `http://127.0.0.1:8090/api/status` | к/с, час рендера й кодування JPEG (`render`), глядачі, режим, вік останнього повідомлення |
+| `http://127.0.0.1:8090/camera.mjpg` | the stream for Mission Planner |
+| `http://127.0.0.1:8090/` | the same scene in a normal browser, with a debug overlay; sends no frames |
+| `http://127.0.0.1:8090/api/status` | fps, render and JPEG encoding time (`render`), viewers, flight mode, age of the last message |
 
-Аргументи (`npm run demo -- --camera chase`): `--camera fpv|chase`, `--fov` (горизонтальний, у градусах),
-`--tilt`, `--size 640x360`, `--fps`, `--quality`, `--port`, `--sitl host:port`, `--terrain on|off`,
-`--world osm|generated`, `--imagery auto|mapbox|act|off`, `--vehicles on|off`, `--no-browser`, `--browser <path>`.
+The server listens on `127.0.0.1` only.
 
-### Написи в кадрі
-- **«Немає зв'язку з SITL»**: TCP до 5762/5763 не піднявся або автопілот мовчить понад 3 с. Програма пробує перепідключитися кожні 1,5 с.
-- **«Очікування позиції»**: зв'язок є, але EKF (модуль оцінки положення в ArduPilot) ще не має позиції,
-  тому LOCAL_POSITION_NED не приходить. Дрон стоїть у (0,0,0).
+## Options
 
-Початок координат сцени — це початок координат EKF (`GPS_GLOBAL_ORIGIN`). Позначка H і коло 30 м стоять у Home,
-який буває за кілька метрів від нього.
+Pass them after `--`, for example `npm start -- --camera chase`.
 
-### Точки маршруту
-Програма читає місію з автопілота так само, як кнопка Read у Mission Planner, але нічого не записує.
-У кадрі видно номери пунктів (як у списку Mission Planner), пунктир до землі й жовту лінію маршруту від Home.
-Коли місія виконується, наступна точка жовта, а пройдені сірі. Місія перечитується, коли змінюється кількість пунктів
-(тобто після Write у Mission Planner), і про всяк випадок кожні 15 с.
+| Option | Default | Meaning |
+|---|---|---|
+| `--sitl host:port` | `127.0.0.1:5763` | SITL MAVLink TCP port |
+| `--port N` | `8090` | HTTP port |
+| `--camera fpv\|chase` | `fpv` | camera on the nose, or behind the drone |
+| `--fov DEG` | `90` | horizontal field of view |
+| `--tilt DEG` | `0` | FPV camera up-tilt |
+| `--size WxH` | `960x540` | frame size |
+| `--fps N` | `25` | frames per second |
+| `--quality Q` | `0.75` | JPEG quality, 0.1 to 1 |
+| `--terrain on\|off` | `on` | relief from elevation data |
+| `--world osm\|generated` | `osm` | OpenStreetMap, or made-up villages and woods |
+| `--imagery auto\|mapbox\|act\|off` | `auto` | source of the ground photos |
+| `--vehicles on\|off` | `on` | 3D vehicles where the photos show them |
+| `--ground-details on\|off` | `on` | road surfaces, markings, sports pitches, street furniture |
+| `--demo` | | fake telemetry, no SITL |
+| `--no-browser` | | do not start the headless renderer |
+| `--browser PATH` | | a specific Chrome/Chromium executable |
 
-### Рельєф
-SITL рахує землю за базою висот (параметр `SIM_TERRAIN`, за замовчуванням 1): висота землі = висота Home +
-різниця рельєфу між точкою і Home. Ми беремо ті самі дані (SRTM1 з `terrain.ardupilot.org`) і рахуємо ту саму сітку
-з кроком 100 м (`TERRAIN_SPACING` за замовчуванням), тож дрон сідає на намальовану землю. Звірено з файлами SITL
-`terrain/*.DAT`: 98–99% вузлів однакові, решта відрізняється на 1 м. Дрібніших за сітку горбів немає і в SITL.
-Де цих даних немає (море, північніше 60°), береться запасна база AWS Terrain Tiles; там можлива різниця в кілька метрів.
-Налагоджувальний вигляд (`http://127.0.0.1:8090/`) показує обидві висоти під дроном, а `/api/status` — висоту за ArduPilot.
-Якщо в SITL `SIM_TERRAIN = 0`, запускай із `--terrain off`.
+## What you see
 
-Висоти кешуються в `cache/dem/` назавжди: один файл 5–10 МБ на квадрат 1°×1°. Без інтернету працює все, що вже в
-кеші; якщо даних немає, земля лишається пласкою. Щоб очистити кеш, видали папку `cache/`.
+### Waypoints
+The viewer reads the mission from the autopilot, as the Read button in Mission Planner does, and writes nothing.
+The frame shows item numbers (as in Mission Planner's list), dashed lines down to the ground and a yellow route line from
+Home. While the mission runs, the next waypoint is yellow and the passed ones are grey. The mission is read again when its
+item count changes (that is, after a Write in Mission Planner), and every 15 s just in case.
 
-Запасне джерело висот: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen, AWS Open Data).
-Містять дані SRTM, GMTED2010, ETOPO1 і національних наборів; повний перелік і умови:
-<https://github.com/tilezen/joerd/blob/master/docs/attribution.md>.
+### Terrain
+SITL takes the ground from an elevation database (parameter `SIM_TERRAIN`, 1 by default): ground height = Home altitude +
+the terrain difference between the point and Home. The viewer uses the same data (SRTM1 from `terrain.ardupilot.org`) and
+computes the same 100 m grid (the default `TERRAIN_SPACING`), so the drone lands on the ground you see. Compared with
+SITL's own `terrain/*.DAT` files, 98–99% of grid nodes are identical and the rest differ by 1 m. Hills smaller than the
+grid are missing in SITL too.
 
-### Знімки на землі
-Джерело вибирає `--imagery`:
-- `auto` (за замовчуванням): біля Канберри — відкриті аерознімки уряду ACT (до 7,5 см/піксель, без ключа),
-  в інших місцях — Mapbox Satellite, якщо є токен;
-- `mapbox` / `act`: лише це джерело;
-- `off`: намальована трава із сіткою, як раніше. Вона ж показується там, де знімка немає або він ще вантажиться.
+Where this data does not exist (sea, north of 60°), the viewer falls back to AWS Terrain Tiles; heights may then differ by
+a few metres. If SITL has `SIM_TERRAIN = 0`, run with `--terrain off`. With no data at all the ground stays flat.
 
-**Токен Mapbox.** Візьми public token (`pk.…`) на <https://console.mapbox.com/> і збережи його єдиним рядком у файл
-`mapbox-token.txt` у папці проєкту (або в змінну `MAPBOX_TOKEN`), потім перезапусти програму. Токен з обмеженням за URL
-не підійде. Файл є в `.gitignore`; токен не потрапляє ні на сторінку, ні в лог.
+The debug view shows both heights under the drone, and `/api/status` shows the ArduPilot one.
 
-Під дроном знімок найчіткіший (~12 см/піксель, нижче 150 м), далі 0,5 м, 2 м і 8 м на піксель. Mapbox має ~1–2 м/піксель
-усюди, а чіткіше — лише в частині регіонів.
+### Ground imagery
+`--imagery` chooses the source:
+- `auto`: the ACT Government's open aerial photos around Canberra (up to 7.5 cm/pixel, no key), Mapbox Satellite elsewhere
+  if there is a token;
+- `mapbox` / `act`: that source only;
+- `off`: drawn grass with a grid. The same grass appears where a photo is missing or still loading.
 
-Кеш: `cache/imagery/`, ACT на 180 днів, Mapbox на 30 днів (`maxAgeMs` у `src/imagery.js`); без інтернету береться й
-застарілий кеш. Mapbox дає безкоштовно 750 тис. плиток на місяць, тож програма рахує свої запити
-(`cache/imagery/mapbox-usage.json`) і зупиняється на 700 тис. Якщо видалити `cache/`, лічильник почнеться з нуля.
-Стан видно в `/api/status` → `imagery`.
+**Mapbox token.** Get a public token (`pk.…`) at <https://console.mapbox.com/> and save it as the only line of
+`mapbox-token.txt` in the project folder (or in the `MAPBOX_TOKEN` environment variable), then restart. A token with URL
+restrictions will not work. The file is in `.gitignore`, and the token never reaches the page or the log.
 
-**Машини.** Маленька локальна модель (`models/vehicles.onnx`, працює на процесорі, в інтернет нічого не надсилає) шукає
-машини на знімках у радіусі 800 м, і вони стають 3D-машинами на тому ж місці, з тим самим напрямком і приблизно тим самим кольором.
-Нове місце аналізується у фоні один раз (0,3–0,9 с на ділянку ~200–250 м), далі береться з `cache/vehicles/`; перерахунок — лише
-якщо змінився знімок. Те, що потрапляє на контур будівлі, не ставиться. Де в машини перед, зі знімка не видно, тож це
-випадково. Вимкнути: `--vehicles off`. Як модель навчено: [ml/README.md](ml/README.md).
+Mapbox has a free monthly quota of 750,000 tiles, so the viewer counts its requests
+(`cache/imagery/mapbox-usage.json`) and stops at 700,000. Deleting `cache/` resets the counter. The state is in
+`/api/status` → `imagery`.
 
-Знімки ACT © Australian Capital Territory and Aerometrex, CC BY.
+You use Mapbox under your own account and its terms. Note that the viewer caches Mapbox tiles for 30 days, longer than
+Mapbox's own cache headers ask for (12 hours), recognises trees and vehicles in them, and shows no attribution in the video. Check
+that this suits your use; the cache time is `maxAgeMs` in `src/imagery.js`.
 
-### Світ без країв
-Усе підвантажується навколо дрона під час польоту й вивантажується далеко позаду (`web/stream.js`):
-- земля 5×5 км пересувається за дроном, щойно він відлетить від центру на 400 м; край завжди за туманом;
-- плитки висот підвантажуються в радіусі ~3 км;
-- дані OpenStreetMap ідуть клітинками 0,05° (~5,5×4,5 км), у радіусі 2,5 км; далі 4,5 км вивантажуються;
-- вигаданий світ (демо, офлайн) за межами центральних 4×4 км генерується квадратами 2×2 км, кожен зі своїм seed.
+The photo is sharpest under the drone (~12 cm/pixel below 150 m), then 0.5 m, 2 m and 8 m per pixel. Mapbox offers
+~1–2 m/pixel everywhere and more detail only in some regions.
 
-Поки клітинка чи плитка вантажиться, там пласка порожня земля; за кілька секунд вона заповнюється.
+### Buildings and woods
+Buildings, woods, single trees and tree rows come from OpenStreetMap through the [Overpass API](https://overpass-api.de/),
+one 0.05° cell per request. Only the cell's coordinates are sent. Overpass is a free service with limits, so requests go
+strictly one at a time, and after a "429 Too Many Requests" the viewer waits as long as the server asks (`Retry-After`).
 
-### Будинки й ліси з OpenStreetMap
-Сервер питає в [Overpass API](https://overpass-api.de/) будинки, ліси, окремі дерева й лісосмуги — по одній
-клітинці 0,05° за запит. Туди йдуть лише координати клітинки. Overpass — безкоштовний сервіс з обмеженнями,
-тож запити йдуть строго по одному, а після відповіді «429 Too Many Requests» програма чекає стільки, скільки
-просить сервер (`Retry-After`). Кожна клітинка кешується в `cache/osm/` на 30 днів (0,8–7 МБ залежно від
-забудови). Якщо оновити не вдалося, береться старий кеш.
-- Контур, висота, поверховість, форма даху й кольори беруться з тегів OSM, якщо вони є. Решта вгадується за типом,
-  площею й формою (щоразу однаково), тож будинки правдоподібні, але не точні копії: приватні будинки з двосхилими й
-  чотирисхилими дахами, багатоповерхівки з балконами, склади, магазини, гаражі. Вікна й двері вигадані.
-- Дахи беруть колір з аерознімка. Якщо на знімку там дерево чи тінь, лишається умовний колір.
-- Ліси засаджуються деревами за фіксованим seed, тож щоразу виглядають однаково. Галявини (внутрішні контури)
-  лишаються порожніми, у колі 30 м біля Home дерев немає.
-- Сцена порожня там, де порожня карта. Біля стандартного місця SITL (поле CMAC у Канберрі) найближчі
-  нанесені на карту дерева й будинки починаються за ~800 м–1,2 км.
-- Без інтернету й без кешу, а також у `npm run demo` показується вигаданий світ (села й ліси). Те саме — `--world generated`.
-  Щойно перша клітинка OSM завантажилась, вигаданий світ прибирається.
+- Outline, height, floors, roof shape and colours come from OSM tags where present. The rest is guessed from the type,
+  area and shape (the same way every time), so buildings are plausible, not exact copies: houses with gabled and
+  hipped roofs, apartment blocks with balconies, warehouses, shops, garages. Windows and doors are made up.
+- Roofs take their colour from the aerial photo, unless a tree or shadow covers them there.
+- Woods are planted with a fixed seed, so they look the same every time. Clearings stay empty, and there are no trees
+  within 30 m of Home.
+- The scene is empty where the map is empty. Near SITL's default location (the CMAC field in Canberra) the
+  nearest mapped trees and buildings start ~800 m–1.2 km away.
+- With no internet and no cache, and in the demo, you get a made-up world of villages and woods. It disappears as soon as
+  the first OSM cell loads.
 
-### Дерева зі знімків
-Там, де є знімки й дані OSM, програма знаходить крони дерев на аерознімку й ставить на їхні місця об'ємні дерева (у радіусі
-1,4 км). Розмір і колір крони беруться зі знімка, висота вгадується за розміром. Дерева не ростуть крізь будинки й не
-дублюють нанесені в OSM; біля приватних будинків вони нижчі й рідші. Розпізнавання просте (темно-зелене й «шорстке» — це
-крона), тож інколи деревом стає кущ, а світле чи безлисте дерево пропускається. Це ~200 плиток на нове місце польоту.
-`--imagery off` вимикає і їх.
+### Trees from photos
+Where there are both photos and OSM data, the viewer finds tree crowns in the photo and puts 3D trees in their places
+(within 1.4 km). Crown size and colour come from the photo; the height is guessed from the size. Trees do not grow through
+buildings or duplicate those in OSM. The recognition is simple (dark green and rough means a crown), so a bush sometimes
+becomes a tree, and a pale or leafless tree is missed. This costs ~200 tiles per new place. `--imagery off`
+turns it off too.
 
-Дані © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ліцензія ODbL.
+### Vehicles
+A small local model (`models/vehicles.onnx`, runs on the CPU, sends nothing anywhere) finds vehicles in the photos within
+800 m. They become 3D vehicles in the same place, with the same direction and roughly the same colour. A new place is
+analysed once in the background (0.3–0.9 s per ~200–250 m patch) and then comes from the cache until its photo changes.
+Anything on a building outline is skipped. A photo does not show which end is the front: on roads the driving side decides, elsewhere
+it is random. How the model was trained: [ml/README.md](ml/README.md).
 
-### Чому Windows, а не WSL
-Mission Planner і SITL працюють у Windows. У звичайному (NAT) режимі WSL2 з WSL не видно `127.0.0.1` Windows,
-тому Node у WSL не дістанеться до SITL на порту 5762. До того ж Chrome і Edge встановлено саме у Windows.
+### Roads, sports pitches, parks
+The ground keeps the photo's colour, and the viewer adds what the photo cannot show:
+- a surface material (asphalt, grass, earth, gravel, paving; real scans), chosen by the photo's colour and the map;
+- on streets: a flat carriageway, kerbs, wheel tracks, patches and cracks (made up), centre and lane lines;
+- on pitches and courts: their lines;
+- goals, nets, hoops, street lamps, benches, fences and playgrounds where the map has them.
 
-## Як це влаштовано
+OSM road lines can be off by a few metres, so the viewer looks for the real road in the photo. Markings are a guess from the lane
+count, drawn only where the photo is coarse and the road was found. Crossings and parking bays are never
+invented. Trees are not placed on pitches or carriageways.
+
+### Landmarks
+- The H mark and the 30 m circle are at Home. The scene's origin is the EKF origin (`GPS_GLOBAL_ORIGIN`), which can be a few metres
+  away.
+- Poles 150 m from the takeoff point help match the frame with the map: **red is north**, **blue is east**, south and west are
+  grey.
+
+## Cache and network use
+
+Everything downloaded is kept in `cache/`; delete the folder to clear it. When there is no internet, expired imagery and OSM
+data are still used.
+
+| Data | Kept for | Notes |
+|---|---|---|
+| Elevation, `cache/dem/` | forever | 5–10 MB per 1°×1° square |
+| OpenStreetMap, `cache/osm/` | 30 days | 0.8–7 MB per cell |
+| Photos, `cache/imagery/` | ACT 180 days, Mapbox 30 days | |
+| Recognised vehicles, `cache/vehicles/` | until the photo changes | |
+
+## Troubleshooting
+
+**Notices in the frame** (currently in Ukrainian)
+- «Немає зв’язку з SITL» ("No connection to SITL"): the TCP connection to 5763/5762 failed, or the autopilot has been silent for
+  over 3 s. The viewer retries every 1.5 s.
+- «Очікування позиції» ("Waiting for position"): connected, but the EKF (ArduPilot's position estimator) has no position yet, so
+  LOCAL_POSITION_NED is not being sent. The drone stays at (0,0,0).
+
+**The HUD is slow.** Try `--size 640x360`. Also check the log for the graphics card name: a SwiftShader warning means
+the scene is being rendered on the CPU.
+
+**WSL.** Run the viewer on Windows, not in WSL2. In the default NAT mode WSL2 cannot reach Windows' `127.0.0.1`, so it cannot
+connect to a SITL started by Mission Planner.
+
+## How it works
 
 ```
 demo.js / mavlink.js ──msg──► server.js ──WS /telemetry──► web/main.js (headless Chrome)
@@ -135,33 +198,57 @@ demo.js / mavlink.js ──msg──► server.js ──WS /telemetry──► w
 Mission Planner ◄── /camera.mjpg ── mjpeg.js ◄──────── WS /frames ────────────┘
 ```
 
-- `src/mjpeg.js` віддає `multipart/x-mixed-replace` без chunked-кодування, бо формат підігнано під
-  парсер Mission Planner (`CaptureMJPEG.cs`). Поки кадрів немає, іде заглушка `assets/placeholder.jpg`. Якщо понад 1 с
-  нового кадру немає, повторюється останній, бо в Mission Planner тайм-аут читання близько 3 с. Повільному глядачеві кадри пропускаються.
-- `src/renderer.js` запускає Chrome через playwright-core (запасні варіанти: Edge, потім Chromium від Playwright),
-  пише в лог відеокарту, попереджає про SwiftShader, перезапускає браузер після падіння або якщо кадрів немає 10 с.
-- `src/mavlink.js` під'єднується до SITL. Він ігнорує heartbeat Mission Planner, бо SITL пересилає їх і на наш порт.
-  Від автопілота бере `sysid`/`compid` і просить ATTITUDE_QUATERNION і LOCAL_POSITION_NED по 50 Гц, GLOBAL_POSITION_INT 5 Гц.
-  Запит повторюється після перепідключення, перезапуску SITL або тиші. Назовні йде лише `SET_MESSAGE_INTERVAL`
-  від `sysid` 245 і три повідомлення *читання* місії (`MISSION_REQUEST_LIST`, `MISSION_REQUEST_INT`, `MISSION_ACK`),
-  без heartbeat. Це перевіряють і код, і тести.
-- `web/frames.js` містить перетворення NED → Three.js (схід = +X, північ = −Z, угору = +Y) і `TelemetryBuffer`.
-  Буфер показує стан на ~100 мс у минулому: позицію через lerp, поворот через slerp.
-- `src/vehicles.js` шукає машини на знімках (в окремому потоці, `src/vehicles-worker.js`) і тримає кеш; `web/vehicles.js`
-  вирішує, які ставити, `web/vehicles-layer.js` малює.
-- `src/imagery.js` віддає знімки з кешу або з джерела. `web/imagery.js` вирішує, які плитки потрібні: чотири вікна різної
-  деталізації їдуть за дроном. `web/imagery-layer.js` оновлює текстури по одній плитці й дає шейдер для землі.
-- `src/ap-terrain.js` і `web/ap-grid.js` відтворюють сітку висот ArduPilot.
-- `web/buildings.js` будує геометрію будинків, `web/buildings-layer.js` малює фасади шейдером і додає будинки
-  поступово, квадратами 400 м, щоб кадр не завмирав.
-- `web/canopy.js` шукає крони на знімку (у фоновому потоці `web/canopy-worker.js`), `web/photo-trees.js` розставляє дерева.
-- `src/osm.js` і `web/osm.js` завантажують і розбирають дані OSM і перетворюють їх на об'єкти сцени.
-  `web/stream.js` вирішує, що завантажити навколо дрона й що викинути.
-  `web/layout.js` (вигаданий світ, запасний варіант) розставляє ~2100 дерев і ~260 будинків за фіксованим seed, тож світ щоразу той самий.
-  Там є села, ліси, лісосмуги й поодинокі дерева, більшість ближче до точки зльоту. У колі 30 м нічого немає.
-  `web/scene.js` малює їх через `InstancedMesh`.
-- Тіні від сонця є лише навколо дрона. Зона тіней їде за ним і росте з висотою: ±60 м біля землі, до ±400 м високо.
-  У FPV дрон невидимий, але його тінь на землі є.
-- Хмари намальовані на уявному шарі на висоті 1,5 км, тому в польоті зсуваються відносно камери.
-- Стовпи за 150 м від точки зльоту: **червоний — північ**, **синій — схід**, сірі — південь і захід.
-  Вони допомагають звірити напрямок у кадрі з картою.
+A headless browser does the drawing because a normal tab stops rendering when it is minimised or covered. The original
+design document is [SPEC.md](SPEC.md).
+
+**Server (`src/`)**
+- `mjpeg.js` serves `multipart/x-mixed-replace` without chunked encoding, because the format is fitted to Mission
+  Planner's parser (`CaptureMJPEG.cs`). Until there are frames it sends `assets/placeholder.jpg`. If there is no new frame for
+  over 1 s it repeats the last one, since Mission Planner's read timeout is about 3 s. Slow viewers skip frames.
+- `renderer.js` starts Chrome through playwright-core (falling back to Edge, then Playwright's Chromium), logs the graphics
+  card, and restarts the browser if it crashes or sends no frames for 10 s.
+- `mavlink.js` connects to SITL. It ignores Mission Planner's heartbeats, which SITL forwards to our port too. It takes
+  the autopilot's `sysid`/`compid` and asks for ATTITUDE_QUATERNION and LOCAL_POSITION_NED at 50 Hz and
+  GLOBAL_POSITION_INT at 5 Hz, again after every reconnect, SITL restart or silence. The only outgoing messages are
+  `SET_MESSAGE_INTERVAL` and three that *read* the mission (`MISSION_REQUEST_LIST`, `MISSION_REQUEST_INT`,
+  `MISSION_ACK`), from `sysid` 245 and with no heartbeat. Both the code and the tests enforce this.
+- `ap-terrain.js` (with `web/ap-grid.js`) reproduces ArduPilot's terrain grid; `tiles.js` is the fallback elevation source.
+- `imagery.js` serves photos from the cache or the source; `osm.js` does the same for OSM data.
+- `vehicles.js` finds vehicles in the photos in a separate thread (`vehicles-worker.js`) and keeps their cache.
+
+**Page (`web/`)**
+- `frames.js` converts NED to Three.js (east = +X, north = −Z, up = +Y) and holds `TelemetryBuffer`, which shows the state
+  ~100 ms in the past: lerp for position, slerp for rotation.
+- `stream.js` decides what to load around the drone and what to drop. The 5×5 km ground follows the drone once
+  it is 400 m off centre, and its edge is always beyond the fog. Elevation tiles load within ~3 km. OSM cells
+  load within 2.5 km and unload beyond 4.5 km. The made-up world grows in 2×2 km squares, each with its own seed.
+- `imagery.js` picks the photo tiles: four windows of different detail that follow the drone. `imagery-layer.js`
+  updates the textures one tile at a time and provides the ground shader.
+- `osm.js` turns OSM data into scene objects. `buildings.js` builds the geometry; `buildings-layer.js` draws façades in a
+  shader and adds buildings gradually, in 400 m squares, so the frame does not freeze.
+- `canopy.js` finds tree crowns in a background thread (`canopy-worker.js`); `photo-trees.js` places the trees.
+- `vehicles.js` decides which vehicles to place; `vehicles-layer.js` draws them.
+- `surface-worker.js` paints material and marking tiles in a background thread by the rules in `surface.js`;
+  `roadfit.js` finds the road in the photo; `surface-layer.js` keeps the tiles in textures around the drone;
+  `street-layer.js` builds goals, lamps, fences and so on.
+- `layout.js` places the made-up world: ~2100 trees and ~260 buildings with a fixed seed. `scene.js` draws the scene with `InstancedMesh`.
+- Shadows exist only around the drone, in an area that grows with altitude from ±60 m to ±400 m. In FPV the
+  drone is invisible but its shadow is not. Clouds are drawn on an imaginary layer at 1.5 km, so they shift as you fly.
+
+## Tests
+
+```sh
+npm test
+```
+
+## Data sources and credits
+
+- Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
+- ACT aerial photos © Australian Capital Territory and Aerometrex, CC BY.
+- Satellite photos elsewhere: Mapbox Satellite, with your own token.
+- Elevation: SRTM1 from `terrain.ardupilot.org`; fallback [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+  (Mapzen/Tilezen, AWS Open Data), which include SRTM, GMTED2010, ETOPO1 and national datasets
+  ([full list and terms](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)).
+- Ground materials: made from CC0 scans by [Poly Haven](https://polyhaven.com/) and [ambientCG](https://ambientcg.com/).
+
+This project is not affiliated with ArduPilot or Mission Planner.
