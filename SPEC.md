@@ -66,7 +66,7 @@ test/
 - The interval is in **microseconds**: 50 Hz = 20000.
 - The only outgoing messages allowed: `SET_MESSAGE_INTERVAL`, and in stage 4 also the request to read the mission.
 - Our `sysid`: 245. Not 255, because that is Mission Planner, and we could then mask its failsafe. Do not send heartbeats.
-- LOCAL_POSITION_NED appears only once the EKF has a position. Until then show the drone at (0,0,0) with the notice «Очікування позиції» ("Waiting for position").
+- LOCAL_POSITION_NED appears only once the EKF has a position. Until then show the drone at (0,0,0) with the notice "Waiting for position".
 
 Copter modes (`custom_mode`): 0 Stabilize, 1 Acro, 2 AltHold, 3 Auto, 4 Guided, 5 Loiter, 6 RTL, 9 Land, 16 PosHold, 17 Brake.
 

@@ -139,7 +139,7 @@ test('TelemetryBuffer: time_boot_ms going backwards clears everything', () => {
   b.advance(0);
   b.push('att', 120, [1, 0, 0, 0]); // SITL restarted
   assert.equal(b.resets, 1);
-  assert.equal(b.has('pos'), false, 'old position is gone ("Очікування позиції" again)');
+  assert.equal(b.has('pos'), false, 'old position is gone ("Waiting for position" again)');
   assert.equal(b.latestMs, 120);
   assert.equal(b.advance(40), 20);
 });
