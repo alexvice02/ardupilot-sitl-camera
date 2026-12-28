@@ -204,8 +204,7 @@ demo.js / mavlink.js ──msg──► server.js ──WS /telemetry──► w
 Mission Planner ◄── /camera.mjpg ── mjpeg.js ◄──────── WS /frames ────────────┘
 ```
 
-A headless browser does the drawing because a normal tab stops rendering when it is minimised or covered. The original
-design document is [SPEC.md](SPEC.md).
+A headless browser does the drawing because a normal tab stops rendering when it is minimised or covered.
 
 **Server (`src/`)**
 - `mjpeg.js` serves `multipart/x-mixed-replace` without chunked encoding, because the format is fitted to Mission
