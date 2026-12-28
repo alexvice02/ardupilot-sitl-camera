@@ -26,6 +26,9 @@ export function paintOf([r, g, b]) {
   return light > 190 ? 'white' : light > 140 ? 'silver' : light > 88 ? 'grey' : 'black';
 }
 
+/** Axis a (+-180 degrees are the same) turned so that it points along `way`. */
+const nearer = (a, way) => (Math.cos(a - way) < 0 ? a + Math.PI : a);
+
 /** Points that tell where a vehicle stands: its middle, corners and the middles of its sides. */
 export function footprint({ x, z, a, length, width }, k = 0.85) {
   const c = Math.cos(a), s = Math.sin(a), out = [];
@@ -40,7 +43,7 @@ export function footprint({ x, z, a, length, width }, k = 0.85) {
  * Vehicles of one photo tile (answer of /api/vehicles) as scene objects. What lies on a building is a
  * chimney, a skylight or a solar panel, not a vehicle.
  */
-export function placeVehicles(tile, found, origin, home, obstacles) {
+export function placeVehicles(tile, found, origin, home, obstacles, roads = null) {
   const out = [];
   for (const f of found) {
     const [n, e] = geoToNed(origin, ...tileToGeo(tile.x + f.u, tile.y + f.v));
@@ -49,10 +52,12 @@ export function placeVehicles(tile, found, origin, home, obstacles) {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const v = {
       x: e, z: -n, kind, tint, paint: paintOf(f.rgb),
-      a: f.a + (tint * 1000 % 1 < 0.5 ? Math.PI : 0), // the photo doesn't tell front from back
+      a: f.a + (tint * 1000 % 1 < 0.5 ? Math.PI : 0), // the photo doesn't tell front from back; roads do, below
       length: kind === 'truck' ? clamp(f.length, 7.5, 13) : kind === 'van' ? clamp(f.length, 5.2, 6.4) : clamp(f.length, 3.8, 4.8),
       width: kind === 'truck' ? 2.5 : kind === 'van' ? 2.05 : clamp(f.width, 1.75, 1.95),
     };
+    const way = roads?.heading(v.x, v.z, f.a) ?? null;
+    if (way !== null) v.a = nearer(f.a, way);
     if (Math.hypot(v.x - home[0], v.z - home[1]) < HOME_CLEAR + v.length / 2) continue;
     if (footprint(v).some(([x, z]) => obstacles.onBuilding(x, z))) continue;
     out.push(v);

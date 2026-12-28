@@ -17,6 +17,25 @@ export function pointInRing(x, z, ring) {
   return inside;
 }
 
+/** pointInRing for many points of one ring: only the edges beside the point are looked at. Same answers. */
+export function ringTester(ring, band = 10) {
+  const bands = new Map();
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const zi = ring[i][1], zj = ring[j][1];
+    if (zi === zj) continue; // never crossed
+    for (let k = Math.floor(Math.min(zi, zj) / band); k <= Math.floor(Math.max(zi, zj) / band); k++) {
+      if (!bands.has(k)) bands.set(k, []);
+      bands.get(k).push(ring[i][0], zi, ring[j][0], zj);
+    }
+  }
+  return (x, z) => {
+    const e = bands.get(Math.floor(z / band));
+    let inside = false;
+    if (e) for (let k = 0; k < e.length; k += 4) if ((e[k + 1] > z) !== (e[k + 3] > z) && x < ((e[k + 2] - e[k]) * (z - e[k + 1])) / (e[k + 3] - e[k + 1]) + e[k]) inside = !inside;
+    return inside;
+  };
+}
+
 /** Stable 32-bit hash of an OSM id (number or "id.part") for per-feature seeds. */
 function hashId(id) {
   let h = 2166136261;
@@ -110,16 +129,16 @@ export function osmToScene(data, origin, { home = [0, 0], radius = 2000, bounds 
     const rnd = mulberry32(hashId(w.id));
     const spacing = w.dense ? 7 : 10;
     const outers = w.outers.map((r) => r.map(xz));
-    const inners = (w.inners ?? []).map((r) => r.map(xz));
+    const inners = (w.inners ?? []).map((r) => ringTester(r.map(xz)));
     for (const ring of outers) {
-      const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]);
+      const within = ringTester(ring), xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]);
       const x0 = Math.max(Math.min(...xs), b.x0), x1 = Math.min(Math.max(...xs), b.x1);
       const z0 = Math.max(Math.min(...zs), b.z0), z1 = Math.min(Math.max(...zs), b.z1);
       for (let x = Math.floor(x0 / spacing) * spacing; x < x1; x += spacing) {
         for (let z = Math.floor(z0 / spacing) * spacing; z < z1; z += spacing) {
           const px = x + (rnd() - 0.5) * spacing * 0.8, pz = z + (rnd() - 0.5) * spacing * 0.8;
           const t = makeTree(px, pz, rnd, w.leaf);
-          if (!pointInRing(px, pz, ring) || inners.some((h) => pointInRing(px, pz, h))) continue;
+          if (!within(px, pz) || inners.some((hole) => hole(px, pz))) continue;
           add(t);
         }
       }

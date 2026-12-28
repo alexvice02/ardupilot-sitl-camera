@@ -11,6 +11,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { generateLayout } from './layout.js';
 import { makeBuildingsLayer } from './buildings-layer.js';
 import { nedToThree } from './frames.js';
+import { makeStreet } from './street-layer.js';
 import { makeVehicles } from './vehicles-layer.js';
 
 export const GROUND_SIZE = 5000;       // 5 x 5 km, re-centred under the drone as it flies
@@ -33,7 +34,7 @@ const COLORS = {
 // Ground: a lit (Lambert) material so it receives shadows; the grass patches, the 10/100 m grid and
 // the takeoff marks (30 m circle, pad, "H") are painted in the shader, so they follow the slope.
 // With aerial photos (web/imagery-layer.js) those replace the grass and the grid wherever they are loaded.
-function makeGround(imagery) {
+function makeGround(imagery, surface) {
   const geo = new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE, GROUND_SEGMENTS, GROUND_SEGMENTS);
   geo.rotateX(-Math.PI / 2);
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -41,7 +42,7 @@ function makeGround(imagery) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       uGrass: { value: COLORS.grass }, uGrassDark: { value: COLORS.grassDark }, uLine: { value: COLORS.gridLine }, uHome,
-    }, imagery?.uniforms);
+    }, imagery?.uniforms, surface?.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGroundPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGroundPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -65,7 +66,8 @@ function makeGround(imagery) {
           float line = 1.0 - clamp(min(g.x, g.y) - 0.5 * widthPx + 0.5, 0.0, 1.0);
           return line * (1.0 - smoothstep(0.06, 0.25, max(w.x, w.y)));
         }
-        ${imagery?.glslDeclarations ?? ''}`)
+        ${imagery?.glslDeclarations ?? ''}
+        ${surface?.glslDeclarations ?? ''}`)
       .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
         {
           vec2 p = vGroundPos.xz;
@@ -82,7 +84,8 @@ function makeGround(imagery) {
           float px = length(fwidth(p));
           float grain = (gNoise(mod(p * 9.0, 256.0)) - 0.5) * (1.0 - smoothstep(0.03, 0.10, px))
                       + (gNoise(mod(p * 37.0, 256.0)) - 0.5) * (1.0 - smoothstep(0.008, 0.025, px));
-          col = col * (1.0 - photo.a) + photo.rgb * uImgGain * (1.0 + 0.3 * grain);` : ''}
+          col = col * (1.0 - photo.a) + photo.rgb * uImgGain${surface ? '' : ' * (1.0 + 0.3 * grain)'};
+          ${surface?.glslApply ?? ''}` : ''}
           // Takeoff marks around Home: 30 m circle, dark pad, white "H" readable facing north.
           vec2 h = p - uHome;
           float r = length(h), aa = max(fwidth(r), 0.02);
@@ -576,14 +579,14 @@ function makeSun(scene) {
 }
 
 /** @param {object} [o] @param {object} [o.imagery]  from makeImageryLayer: aerial photos for the ground */
-export function createWorld({ imagery = null } = {}) {
+export function createWorld({ imagery = null, surface = null } = {}) {
   const scene = new THREE.Scene();
   scene.background = COLORS.horizon.clone();
   scene.fog = new THREE.Fog(COLORS.horizon.clone(), 200, 1900);
 
   const sky = makeSky();
   scene.add(sky.mesh);
-  const ground = makeGround(imagery);
+  const ground = makeGround(imagery, surface);
   scene.add(ground.mesh);
   const poles = makeDirectionPoles();
   scene.add(poles.group);
@@ -649,6 +652,8 @@ export function createWorld({ imagery = null } = {}) {
     addOsmPiece(key, data, centre) { addPiece(key, [makeTrees(data.trees), makeOsmBuildings(data.buildings)], centre); },
     /** Trees recognised in one photo tile (output of placePhotoTrees). */
     addPhotoTrees(key, trees, centre) { addPiece(key, [makeTrees(trees)], centre, false); },
+    /** Small things of one map cell (props of web/surface-worker.js). */
+    addStreet(key, props, centre) { addPiece(key, [makeStreet(props)], centre); },
     /** Vehicles recognised in one photo tile (output of placeVehicles). */
     addVehicles(key, vehicles, centre) { addPiece(key, [makeVehicles(vehicles)], centre, false); },
     /** Made-up chunk (output of generateChunk). */

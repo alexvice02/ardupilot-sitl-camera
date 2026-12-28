@@ -17,7 +17,7 @@ const HELP = `SITL Viewer: FPV picture of an ArduPilot SITL flight as MJPEG for 
 
 Usage: npm start -- [options]      (npm run demo  = fake flight without SITL)
 
-  --sitl host:port   SITL MAVLink TCP port            (default 127.0.0.1:5762)
+  --sitl host:port   SITL MAVLink TCP port            (default 127.0.0.1:5763)
   --port N           HTTP port, 127.0.0.1 only        (default 8090)
   --camera fpv|chase camera                           (default fpv)
   --fov DEG          horizontal field of view         (default 90)
@@ -40,7 +40,7 @@ export function parseConfig(argv) {
   const { values } = parseArgs({
     args: argv,
     options: {
-      sitl: { type: 'string', default: '127.0.0.1:5762' },
+      sitl: { type: 'string', default: '127.0.0.1:5763' },
       port: { type: 'string', default: '8090' },
       camera: { type: 'string', default: 'fpv' },
       fov: { type: 'string', default: '90' },
@@ -52,6 +52,7 @@ export function parseConfig(argv) {
       world: { type: 'string', default: 'osm' },
       imagery: { type: 'string', default: 'auto' },
       vehicles: { type: 'string', default: 'on' },
+      'ground-details': { type: 'string', default: 'on' },
       demo: { type: 'boolean', default: false },
       'no-browser': { type: 'boolean', default: false },
       browser: { type: 'string' },
@@ -81,7 +82,7 @@ export function parseConfig(argv) {
     browserPath: values.browser,
     imagery: values.demo ? 'off' : values.imagery, // the demo has no map position
     port: num('port', values.port, 1, 65535),
-    sitl: { host: sitlHost || '127.0.0.1', port: num('sitl port', sitlPort ?? '5762', 1, 65535) },
+    sitl: { host: sitlHost || '127.0.0.1', port: num('sitl port', sitlPort ?? '5763', 1, 65535) },
     // Sent to the page via /api/config:
     render: {
       demo: values.demo,
@@ -96,6 +97,7 @@ export function parseConfig(argv) {
       world: values.demo ? 'generated' : values.world,
       imagery: !values.demo && values.imagery !== 'off',
       vehicles: !values.demo && values.imagery !== 'off' && values.world === 'osm' && values.vehicles === 'on',
+      groundDetails: !values.demo && values.imagery !== 'off' && values.world === 'osm' && values['ground-details'] === 'on',
     },
   };
 }
@@ -129,8 +131,8 @@ async function main() {
     source = new DemoSource();
     log('demo telemetry: circling Home, 60 m radius, 10-40 m altitude');
   } else {
-    // Mission Planner holds SITL's first port (5760); we take the second one, 5762, and 5763 as a spare.
-    const fallbackPort = cfg.sitl.port === 5762 ? 5763 : null;
+    // Mission Planner holds SITL's first port (5760); we take the third one, 5763, and 5762 as a spare.
+    const fallbackPort = cfg.sitl.port === 5763 ? 5762 : null;
     source = new MavlinkSource({ ...cfg.sitl, fallbackPort, log });
     log(`SITL: connecting to ${cfg.sitl.host}:${cfg.sitl.port}${fallbackPort ? ` (or ${fallbackPort})` : ''}`);
   }

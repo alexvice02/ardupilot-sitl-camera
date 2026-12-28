@@ -56,14 +56,15 @@ export class TileWindow {
 }
 
 /**
- * Keeps the windows filled.
+ * Keeps the windows filled. (web/surface-layer.js uses it for its own square tiles: `locate` then gives
+ * the position in tiles, and `pyramid` is off, as its levels don't depend on each other.)
  *   load(z, x, y) -> Promise<image | null>   null: there is no photo of this tile
  *   put(level, sx, sy, image)                show it in slot (sx, sy) of the level's texture
  *   blank(level, sx, sy)                     slot now belongs to a tile that isn't loaded yet
  */
 export class ImageryStream {
-  constructor({ load, put, blank, levels = LEVELS, concurrency = 4, now = () => Date.now() }) {
-    Object.assign(this, { load, put, blank, concurrency, now });
+  constructor({ load, put, blank, levels = LEVELS, locate = tilePos, pyramid = true, concurrency = 4, now = () => Date.now() }) {
+    Object.assign(this, { load, put, blank, locate, pyramid, concurrency, now });
     this.windows = levels.map((l) => new TileWindow(l));
     this.active = 0;
     this.height = 0;
@@ -74,7 +75,7 @@ export class ImageryStream {
   update(lat, lon, height) {
     this.height = height;
     this.windows.forEach((w, level) => {
-      const c = tilePos(lat, lon, w.z);
+      const c = this.locate(lat, lon, w.z);
       this.centres[level] = c;
       for (const s of w.moveTo(...c)) this.blank(level, mod(s.x, w.n), mod(s.y, w.n));
     });
@@ -92,7 +93,7 @@ export class ImageryStream {
       for (const s of w.slots) {
         if (s.status !== 'queued' && !(s.status === 'failed' && t - s.at > RETRY_MS)) continue;
         // No photo at the coarser level means none here either: don't spend a request on it.
-        const up = this.windows[level - 1];
+        const up = this.pyramid ? this.windows[level - 1] : null;
         const parent = up?.find(...[s.x, s.y].map((v) => Math.floor(v / 2 ** (w.z - up.z))));
         if (parent?.status === 'absent') { s.status = 'absent'; continue; }
         if (parent?.status === 'queued' || parent?.status === 'loading') continue; // not known yet
